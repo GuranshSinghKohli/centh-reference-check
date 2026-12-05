@@ -15,6 +15,7 @@ class ExtractedReference(BaseModel):
     relationship: str | None = None
     is_supervisor: bool = False
     organization: str | None = None
+    unit: str | None = None
     claimed_title: str | None = None
     claimed_from: str | None = None
     claimed_to: str | None = None
@@ -136,7 +137,11 @@ def extract_references_llm(body: str) -> ExtractedReferenceList:
         "Extract reference contacts from a candidate SMS. "
         "A supervisor is someone who managed the candidate. "
         "Dates should stay as written. Copy phone numbers exactly as written and never invent one; "
-        "use an empty string when a person has no phone.",
+        "use an empty string when a person has no phone. "
+        "organization is the employer (a hospital, clinic, agency, or company). A unit, ward, floor, or "
+        "department such as '4 West', 'ICU', 'Med-Surg', or 'ED' goes in unit, never in organization. "
+        "When the reply says 'same hospital', 'same place', or 'same company', set organization to the "
+        "organization of the person mentioned before them.",
         body,
         ExtractedReferenceList,
     )

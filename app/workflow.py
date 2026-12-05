@@ -207,6 +207,7 @@ def handle_candidate_message(session: Session, check_id: str, body: str, from_nu
         session.commit()
         return
     parsed = _extract_references(session, check, body)
+    parsed = ExtractedReferenceList(references=_resolve_organizations(parsed.references))
     _store_references(session, check, candidate, parsed.references)
     chosen = _fill_references(session, check, config)
     if chosen is None:
@@ -690,6 +691,59 @@ def _extract_references(session: Session, check: Check, body: str) -> ExtractedR
     return ExtractedReferenceList(references=checked)
 
 
+_UNIT_WORDS = (
+    r"\d+\s*(?:north|south|east|west|[nsew])|[npcs]?icu|ccu|ed|er|or|pacu|l\s*&\s*d|labor and delivery|"
+    r"med[- ]?surg(?:ical)?|tele(?:metry)?|step[- ]?down|emergency department|"
+    r"[\w&' -]*\b(?:unit|ward|floor|wing|department|dept\.?)"
+)
+_UNIT = re.compile(rf"^(?:{_UNIT_WORDS})$", re.I)
+_TRAILING_UNIT = re.compile(rf"^(?P<org>.+?)\s+(?P<unit>{_UNIT_WORDS})$", re.I)
+_SAME_ORG = re.compile(
+    r"^(?:at\s+|on\s+)?(?:the\s+)?same\s+(?:hospital|place|facility|company|employer|clinic|org(?:anization)?|system|site|job)$|^(?:same|there)$",
+    re.I,
+)
+_SAME_UNIT = re.compile(r"^(?:on\s+)?(?:the\s+)?same\s+(?:unit|floor|ward|department|team)$", re.I)
+
+
+def _resolve_organizations(items: list[ExtractedReference]) -> list[ExtractedReference]:
+    """Keep the employer in organization and wards in unit; 'same hospital' means the previous employer."""
+    resolved: list[ExtractedReference] = []
+    previous_org: str | None = None
+    previous_unit: str | None = None
+    for item in items:
+        org_parts: list[str] = []
+        unit = None
+        same_org = same_unit = rewritten = False
+        for field, text in (("organization", item.organization), ("unit", item.unit)):
+            for part in re.split(r"\s*[,;/]\s*|\s+-\s+", text or ""):
+                part = part.strip()
+                if not part:
+                    continue
+                if _SAME_UNIT.match(part):
+                    same_org = same_unit = rewritten = True
+                elif _SAME_ORG.match(part):
+                    same_org = rewritten = True
+                elif field == "unit" or _UNIT.match(part):
+                    unit = unit or part
+                    rewritten = rewritten or field == "organization"
+                elif match := _TRAILING_UNIT.match(part):
+                    org_parts.append(match.group("org"))
+                    unit = unit or match.group("unit")
+                    rewritten = True
+                else:
+                    org_parts.append(part)
+        if rewritten:
+            organization = ", ".join(org_parts) or (previous_org if same_org else None)
+        else:
+            organization = (item.organization or "").strip() or None
+        if same_unit and not unit:
+            unit = previous_unit
+        resolved.append(item.model_copy(update={"organization": organization, "unit": unit}))
+        previous_org = organization or previous_org
+        previous_unit = unit or previous_unit
+    return resolved
+
+
 def _grounded(item: ExtractedReference, body: str) -> ExtractedReference:
     """Keep a phone or email only if it is in the candidate's own words."""
     digits = re.sub(r"\D", "", body)
@@ -717,6 +771,7 @@ def _store_references(session: Session, check: Check, candidate: Candidate, extr
             relationship=item.relationship,
             is_supervisor=item.is_supervisor,
             organization=item.organization,
+            unit=item.unit,
             claimed_title=item.claimed_title,
             claimed_from=item.claimed_from,
             claimed_to=item.claimed_to,

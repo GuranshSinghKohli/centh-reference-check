@@ -173,3 +173,81 @@ def test_sms_text_does_not_change_with_the_spoken_name(monkeypatch):
     first, second = first_sms("Senth"), first_sms("Zzenth")
     assert first == second
     assert not any("Senth" in body or "Zzenth" in body for body in first)
+
+
+# ---- 4. Organization vs unit ----
+
+from types import SimpleNamespace  # noqa: E402
+
+from app.llm import ExtractedReference, ExtractedReferenceList  # noqa: E402
+
+MESSY = (
+    "my refs: dana cole, charge nurse at Mercy General 2024-02 to 2025-11, (202) 555-7311\n"
+    "chris hale - coworker on 4 West, same hospital, 2024-06 to 2025-09, 202.555.7411"
+)
+
+
+def _llm_returns(monkeypatch, *refs):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real-0000000000")
+    seen = {}
+
+    def fake_parse(system, user, response_format):
+        seen["system"] = system
+        return ExtractedReferenceList(references=list(refs))
+
+    monkeypatch.setattr("app.llm._parse", fake_parse)
+    return seen
+
+
+def _dana(**kw):
+    return ExtractedReference(name="Dana Cole", phone="(202) 555-7311", relationship="charge nurse", is_supervisor=True, organization="Mercy General", claimed_from="2024-02", claimed_to="2025-11", **kw)
+
+
+@pytest.mark.parametrize(
+    "chris",
+    [
+        {"organization": "4 West, same hospital"},
+        {"organization": "same hospital", "unit": "4 West"},
+        {"organization": "4 West", "unit": None},
+        {"organization": "Mercy General 4 West"},
+    ],
+    ids=["unit-and-same-in-org", "unit-split-by-model", "unit-only", "org-with-unit-suffix"],
+)
+def test_messy_reply_separates_unit_and_resolves_same_hospital(monkeypatch, chris):
+    seen = _llm_returns(
+        monkeypatch,
+        _dana(),
+        ExtractedReference(name="Chris Hale", phone="202.555.7411", relationship="coworker", claimed_from="2024-06", claimed_to="2025-09", **chris),
+    )
+    with get_session() as session:
+        import_workbook(session, "sunrise_staffing", only={"CAN-1001"})
+        check = session.exec(select(Check)).one()
+        handle_candidate_message(session, check.check_id, MESSY)
+        refs = {ref.name: ref for ref in session.exec(select(Reference).where(Reference.check_id == check.check_id)).all()}
+    assert refs["Dana Cole"].organization == "Mercy General" and refs["Dana Cole"].unit is None
+    if chris["organization"] == "4 West" and chris.get("unit") is None:
+        assert refs["Chris Hale"].unit == "4 West"
+        assert refs["Chris Hale"].organization in {None, "Mercy General"}
+    else:
+        assert refs["Chris Hale"].organization == "Mercy General"
+        assert refs["Chris Hale"].unit == "4 West"
+    assert "unit" in seen["system"] and "same hospital" in seen["system"]
+
+
+def test_rule_parser_moves_a_unit_out_of_the_organization_column():
+    from app.workflow import _parse_reference_text, _resolve_organizations
+
+    parsed = _parse_reference_text(
+        "Dana Cole | supervisor | yes | RN | Mercy General | 2024-02 to 2025-11 | +1 202-555-7311 | \n"
+        "Chris Hale | colleague | no | RN | ICU, same hospital | 2024-06 to 2025-09 | +1 202-555-7411 | "
+    )
+    resolved = _resolve_organizations(parsed.references)
+    assert [(r.organization, r.unit) for r in resolved] == [("Mercy General", None), ("Mercy General", "ICU")]
+
+
+def test_plain_organization_names_are_left_alone():
+    from app.workflow import _resolve_organizations
+
+    names = ["Riverside Medical Group - North", "Mercy General, Chicago", "Department of Veterans Affairs"]
+    resolved = _resolve_organizations([ExtractedReference(name="A", phone="", organization=name) for name in names])
+    assert [(r.organization, r.unit) for r in resolved] == [(name, None) for name in names]

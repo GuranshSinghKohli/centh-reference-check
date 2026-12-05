@@ -75,6 +75,7 @@ class Reference(SQLModel, table=True):
     relationship: Optional[str] = None
     is_supervisor: bool = False
     organization: Optional[str] = None
+    unit: Optional[str] = None
     claimed_title: Optional[str] = None
     claimed_from: Optional[str] = None
     claimed_to: Optional[str] = None

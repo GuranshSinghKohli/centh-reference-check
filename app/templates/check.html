@@ -84,7 +84,7 @@
           <div class="flex flex-wrap justify-between gap-2">
             <div>
               <h3 class="font-medium">{{ ref.name }}</h3>
-              <p class="text-sm text-mute">{{ ref.relationship or "relationship not stated" }}{% if ref.is_supervisor %} · supervisor{% endif %} · {{ ref.organization or "no organization" }}</p>
+              <p class="text-sm text-mute">{{ ref.relationship or "relationship not stated" }}{% if ref.is_supervisor %} · supervisor{% endif %} · {{ ref.organization or "no organization" }}{% if ref.unit %} · {{ ref.unit }}{% endif %}</p>
             </div>
             <p class="text-sm">{{ ref.status }}{% if assessment %} · {{ assessment.source_score }}/100 {{ assessment.source_level }} · {{ assessment.candidate_signal }}{% endif %}</p>
           </div>
