@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import os
 from pathlib import Path
 
@@ -9,8 +10,9 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlmodel import select
+from twilio.request_validator import RequestValidator
 
-from app.channels.sms import test_phone
+from app.channels.sms import messaging_mode, test_phone
 from app.client_config import list_clients, load_client
 from app.clock import now
 from app.db import get_session
@@ -250,9 +252,33 @@ def interview(ref_id: str, scenario: str = Form("strong")):
     return _redirect(check_id, "Interview recorded")
 
 
+def _twilio_signature_ok(request: Request, params: dict[str, str]) -> bool:
+    signature = request.headers.get("X-Twilio-Signature")
+    token = os.getenv("TWILIO_AUTH_TOKEN")
+    if not signature or not token:
+        return False
+    # Twilio signs the public URL it posted to, which differs from request.url behind a tunnel or proxy.
+    url = os.getenv("PUBLIC_BASE_URL", str(request.base_url)).rstrip("/") + request.url.path
+    if request.url.query:
+        url += f"?{request.url.query}"
+    return RequestValidator(token).validate(url, params, signature)
+
+
+def _vapi_secret_ok(request: Request) -> bool:
+    expected = os.getenv("VAPI_WEBHOOK_SECRET")
+    supplied = request.headers.get("X-Vapi-Secret")
+    if not expected or not supplied:
+        return False
+    return hmac.compare_digest(expected.encode(), supplied.encode())
+
+
 @router.post("/webhooks/twilio/sms")
 async def twilio_sms(request: Request):
     form = await request.form()
+    if messaging_mode() == "live":
+        params = {key: str(value) for key, value in form.multi_items()}
+        if not _twilio_signature_ok(request, params):
+            raise HTTPException(403, "Invalid Twilio signature")
     body = str(form.get("Body") or "")
     sender = str(form.get("From") or "")
     with get_session() as session:
@@ -265,6 +291,8 @@ async def twilio_sms(request: Request):
 
 @router.post("/webhooks/vapi")
 async def vapi_webhook(request: Request):
+    if not _vapi_secret_ok(request):
+        raise HTTPException(403, "Invalid Vapi webhook secret")
     payload = await request.json()
     with get_session() as session:
         handle_vapi_event(session, payload)

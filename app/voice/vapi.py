@@ -39,6 +39,7 @@ def place_call(
                 ],
             },
             "serverUrl": f"{base}/webhooks/vapi",
+            "serverUrlSecret": os.environ["VAPI_WEBHOOK_SECRET"],
             "metadata": {"attempt_id": attempt_id},
         },
     }

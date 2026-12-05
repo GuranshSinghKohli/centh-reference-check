@@ -207,3 +207,118 @@ def test_reference_without_phone_is_still_rejected():
         assert no_phone[0].status == "rejected"
         assert session.get(Check, check.check_id).state == "awaiting_references"
         assert not [m for m in _outbound_to(session, check.check_id, no_phone[0].ref_id)]
+
+
+@pytest.fixture
+def web_client(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "test-token")
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://desk.example.test")
+    monkeypatch.setenv("VAPI_WEBHOOK_SECRET", "vapi-secret")
+    monkeypatch.setattr("app.channels.sms._twilio_send", lambda to_number, body: None)
+    with get_session() as session:
+        import_workbook(session, "sunrise_staffing")
+    with TestClient(app) as client:
+        yield client
+
+
+class _Validator:
+    calls = []
+
+    def __init__(self, token, result):
+        self.token = token
+        self.result = result
+
+    def validate(self, uri, params, signature):
+        self.calls.append((self.token, uri, params, signature))
+        return self.result
+
+
+def _mock_validator(monkeypatch, result):
+    _Validator.calls = []
+    monkeypatch.setattr("app.web.RequestValidator", lambda token: _Validator(token, result))
+
+
+def test_twilio_webhook_without_signature_is_rejected_in_live_mode(web_client, monkeypatch):
+    monkeypatch.setenv("MESSAGING_MODE", "live")
+    _mock_validator(monkeypatch, True)
+    response = web_client.post("/webhooks/twilio/sms", data={"From": "+12025550101", "Body": "hi"})
+    assert response.status_code == 403
+    assert _Validator.calls == []
+
+
+def test_twilio_webhook_with_invalid_signature_is_rejected(web_client, monkeypatch):
+    monkeypatch.setenv("MESSAGING_MODE", "live")
+    _mock_validator(monkeypatch, False)
+    response = web_client.post(
+        "/webhooks/twilio/sms",
+        data={"From": "+12025550101", "Body": "hi"},
+        headers={"X-Twilio-Signature": "forged"},
+    )
+    assert response.status_code == 403
+    assert len(_Validator.calls) == 1
+
+
+def test_twilio_webhook_with_valid_signature_is_accepted(web_client, monkeypatch):
+    monkeypatch.setenv("MESSAGING_MODE", "live")
+    _mock_validator(monkeypatch, True)
+    config = load_client("sunrise_staffing")
+    reply = sample_reply(config, "CAN-1002")
+    response = web_client.post(
+        "/webhooks/twilio/sms",
+        data={"From": "+12025550101", "Body": reply},
+        headers={"X-Twilio-Signature": "good"},
+    )
+    assert response.status_code == 200
+    token, uri, params, signature = _Validator.calls[0]
+    assert token == "test-token"
+    assert uri == "https://desk.example.test/webhooks/twilio/sms"
+    assert params == {"From": "+12025550101", "Body": reply}
+    assert signature == "good"
+    with get_session() as session:
+        assert check_for(session, "sunrise_staffing", "CAN-1002").state == "contacting_references"
+
+
+def test_twilio_webhook_skips_signature_in_simulated_mode(web_client):
+    response = web_client.post("/webhooks/twilio/sms", data={"From": "+12025550101", "Body": "hi"})
+    assert response.status_code == 200
+
+
+def test_vapi_webhook_requires_the_shared_secret(web_client):
+    payload = {"message": {"type": "status-update"}}
+    assert web_client.post("/webhooks/vapi", json=payload).status_code == 403
+    assert web_client.post("/webhooks/vapi", json=payload, headers={"X-Vapi-Secret": "wrong"}).status_code == 403
+    assert web_client.post("/webhooks/vapi", json=payload, headers={"X-Vapi-Secret": "vapi-secret"}).status_code == 200
+
+
+def test_vapi_webhook_is_closed_when_no_secret_is_configured(web_client, monkeypatch):
+    monkeypatch.delenv("VAPI_WEBHOOK_SECRET")
+    response = web_client.post("/webhooks/vapi", json={"message": {"type": "status-update"}}, headers={"X-Vapi-Secret": ""})
+    assert response.status_code == 403
+
+
+def test_vapi_calls_carry_the_webhook_secret(monkeypatch):
+    from app.voice.vapi import place_call
+
+    sent = {}
+
+    class _Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"id": "call-1"}
+
+    def fake_post(url, headers, json, timeout):
+        sent.update(json)
+        return _Response()
+
+    monkeypatch.setenv("VAPI_PHONE_NUMBER_ID", "phone-1")
+    monkeypatch.setenv("VAPI_API_KEY", "key-1")
+    monkeypatch.setenv("VAPI_WEBHOOK_SECRET", "vapi-secret")
+    monkeypatch.setattr("app.voice.vapi.httpx.post", fake_post)
+    place_call(config=load_client("sunrise_staffing"), candidate_name="Jordan Lee", reference_name="Dana Cole", attempt_id=1)
+    assert sent["assistant"]["serverUrlSecret"] == "vapi-secret"
