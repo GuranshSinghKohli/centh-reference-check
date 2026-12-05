@@ -1,0 +1,37 @@
+# Client B: a hospital system buying through a VMS. Stricter rules, different payload format.
+# Differences vs Sunrise: 3 references, at least one direct supervisor, worked together within
+# the last 2 years, email-only for references, a patient-safety question, VMS-style ATS payloads.
+client_id: metro_health_vms
+name: Metro Health System (via VMS)
+eligible_stages: [Selected]
+references_required: 3
+require_supervisor: true
+max_years_since_worked_together: 2
+candidate_channels: [email, sms]
+reference_channels: [email]
+max_collect_attempts: 2
+max_contact_attempts: 2
+max_call_attempts: 2
+call_window: {start_hour: 8, end_hour: 17, weekdays_only: true}
+disclose_ai_and_recording: true
+questions:
+  - id: relationship
+    text: "How do you know {candidate_first}, and were you their direct supervisor?"
+    follow_up_hint: "Confirm title, unit/department and organization."
+  - id: dates
+    text: "When did you work together?"
+    follow_up_hint: "Get start and end month and year."
+  - id: clinical_competence
+    text: "How would you rate their clinical competence for a {candidate_role} role?"
+    follow_up_hint: "Ask for a specific example of a difficult patient situation."
+  - id: patient_safety
+    text: "Are you aware of any patient-safety incidents, complaints or disciplinary actions involving {candidate_first}?"
+    follow_up_hint: "If yes, ask what happened and how it was resolved. Do not pressure for details beyond that."
+  - id: teamwork
+    text: "How did they work with the rest of the care team?"
+  - id: rehire
+    text: "Are they eligible for rehire at your organization?"
+ats:
+  type: vms_mock
+  endpoint: http://localhost:8001/ats/events
+  send_on: [check_completed, check_failed, check_cancelled]

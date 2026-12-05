@@ -1,0 +1,37 @@
+# Client A: a healthcare staffing agency using a Bullhorn-style ATS.
+client_id: sunrise_staffing
+name: Sunrise Healthcare Staffing
+eligible_stages: [Selected]
+references_required: 2
+require_supervisor: false
+max_years_since_worked_together: 5
+candidate_channels: [email, sms]
+reference_channels: [sms, email]
+max_collect_attempts: 3
+max_contact_attempts: 3
+max_call_attempts: 3
+call_window: {start_hour: 9, end_hour: 18, weekdays_only: true}
+disclose_ai_and_recording: true
+questions:
+  - id: relationship
+    text: "How do you know {candidate_first}, and what was your working relationship?"
+    follow_up_hint: "Confirm their title, whether they directly supervised the candidate, and the organization."
+  - id: dates
+    text: "Roughly when did you work together, and for how long?"
+    follow_up_hint: "Get start and end year."
+  - id: role_duties
+    text: "What were {candidate_first}'s main responsibilities in that role?"
+  - id: strengths
+    text: "What would you say are their biggest strengths?"
+    follow_up_hint: "Ask for one concrete example."
+  - id: improvement
+    text: "Is there an area where they could grow or improve?"
+  - id: reliability
+    text: "How was their reliability with attendance, punctuality and shift coverage?"
+  - id: rehire
+    text: "Would you work with or hire {candidate_first} again?"
+    follow_up_hint: "If hesitant, ask what would make them hesitate."
+ats:
+  type: bullhorn_mock
+  endpoint: http://localhost:8001/ats/events
+  send_on: [check_started, references_collected, check_completed, check_failed, check_cancelled]
