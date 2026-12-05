@@ -894,6 +894,8 @@ def _finalize(
         "mostly_generic": extract.mostly_generic,
         "answers": {key: scrub_plain(value) for key, value in extract.answers.items()},
         "findings": kept,
+        "name_spellings": [item.model_dump() for item in extract.name_spellings],
+        "unconfirmed_names": [item.name for item in extract.name_spellings if not item.confirmed],
         "source_score": source.score,
         "source_level": source.level,
     }

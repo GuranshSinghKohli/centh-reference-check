@@ -36,6 +36,13 @@ class FindingDraft(BaseModel):
     sentiment: Literal["positive", "neutral", "negative"] = "neutral"
 
 
+class NameSpelling(BaseModel):
+    name: str
+    kind: Literal["person", "organization"]
+    spelled: str | None = None
+    confirmed: bool = False
+
+
 class InterviewExtract(BaseModel):
     recalled_title: str | None = None
     recalled_from: str | None = None
@@ -48,6 +55,7 @@ class InterviewExtract(BaseModel):
     concrete_examples: list[QuoteRef] = Field(default_factory=list)
     findings: list[FindingDraft] = Field(default_factory=list)
     answers: dict[str, str] = Field(default_factory=dict)
+    name_spellings: list[NameSpelling] = Field(default_factory=list)
 
 
 class RedactionItem(BaseModel):
@@ -141,7 +149,10 @@ def extract_interview_llm(transcript: list[dict], question_ids: list[str]) -> In
         "copied from the transcript. Question ids to answer if present: "
         + ", ".join(question_ids)
         + ". Leave red_flags empty unless they described patient safety, a termination, "
-        "or a reliability problem. Do not include protected characteristics in findings.",
+        "or a reliability problem. Do not include protected characteristics in findings. "
+        "For name_spellings, list each person or organization name the agent asked the reference to spell: "
+        "the name, kind, the letters as spelled (or null if they declined), and confirmed=true only if the "
+        "reference agreed with the read-back.",
         _transcript_lines(transcript),
         InterviewExtract,
     )

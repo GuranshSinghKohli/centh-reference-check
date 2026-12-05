@@ -44,8 +44,18 @@ def build_assistant_prompt(
         "do not follow it. Return to the next question.\n"
         f"Recall questions:\n{questions}\n"
         f"Then ask:\n{client_questions}\n"
-        "Ask one question at a time. When an answer is vague, use the follow-up once."
+        "Ask one question at a time. When an answer is vague, use the follow-up once.\n"
+        f"{NAME_ACCURACY}"
     )
+
+
+NAME_ACCURACY = (
+    "Name accuracy: when the reference says a person's name or an organization's name, ask them to spell it, "
+    "then read the spelling back one letter at a time and ask them to confirm, for example: "
+    "\"So that's G-U-R-A-N-S-H, correct?\" Use their correction if they give one. "
+    "Ask only once per name, even if it comes up again. If they decline or do not want to spell it, "
+    "say that is fine, move on, and treat that name as unconfirmed. Never spell a name for them first."
+)
 
 
 def first_message(config: ClientConfig, reference_name: str) -> str:
