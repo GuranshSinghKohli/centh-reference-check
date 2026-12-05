@@ -22,9 +22,12 @@ from app.normalize import (
     email_domain_matches_org,
     normalize_email,
     normalize_phone,
+    parse_time_zone,
     split_date_range,
     today_from,
     years_within,
+    zone_from_area_code,
+    zone_label,
 )
 from app.report import draft_narrative, keep_findings, quote_in_transcript, recommendation_reasons
 from app.samples import sample_reply
@@ -82,7 +85,7 @@ def start_check(session: Session, client_id: str, candidate_id: str, *, commit: 
     existing = active_check(session, config.client_id, candidate.candidate_id)
     if existing is not None:
         raise DuplicateActiveCheck(existing)
-    flags = [issue for issue in candidate.import_issues if issue == "missing_time_zone"]
+    flags = _time_zone_flags(session, candidate)
     check = Check(
         check_id=_new_check_id(session),
         candidate_id=candidate.candidate_id,
@@ -189,6 +192,9 @@ def handle_candidate_message(session: Session, check_id: str, body: str, from_nu
     config = load_client(check.client_id)
     candidate = _require_candidate(session, check.candidate_id)
     record_inbound(session, check_id=check.check_id, party="candidate", from_address=from_number or candidate.phone, body=body)
+    stated_zone = parse_time_zone(body)
+    if stated_zone:
+        _save_time_zone(session, check, candidate, stated_zone)
     if check.state != "awaiting_references":
         session.commit()
         return
@@ -196,7 +202,10 @@ def handle_candidate_message(session: Session, check_id: str, body: str, from_nu
     _store_references(session, check, candidate, parsed.references)
     chosen = _fill_references(session, check, config)
     if chosen is None:
-        _ask_again(session, check, candidate, config)
+        if stated_zone and not parsed.references:
+            _acknowledge_time_zone(session, check, candidate, config)
+        else:
+            _ask_again(session, check, candidate, config)
         session.commit()
         return
     _contact_references(session, check, candidate, config, chosen)
@@ -443,7 +452,13 @@ def _upsert_candidate(session: Session, row: dict) -> Candidate:
     candidate.phone = row["phone"]
     candidate.role = row["role"]
     candidate.hiring_stage = row["hiring_stage"]
-    candidate.time_zone = row["time_zone"]
+    if row["time_zone"]:
+        candidate.time_zone = row["time_zone"]
+        candidate.time_zone_source = "export"
+    elif candidate.time_zone_source != "candidate":
+        # A blank export must not erase a zone the candidate told us.
+        candidate.time_zone = None
+        candidate.time_zone_source = None
     candidate.import_issues = issues
     session.add(candidate)
     session.flush()
@@ -452,6 +467,65 @@ def _upsert_candidate(session: Session, row: dict) -> Candidate:
 
 def _can_text_candidate(candidate: Candidate, config: ClientConfig) -> bool:
     return "sms" in config.candidate_channels and bool(normalize_phone(candidate.phone))
+
+
+TIME_ZONE_FLAGS = {"time_zone_inferred", "time_zone_unknown"}
+
+
+def _time_zone_flags(session: Session, candidate: Candidate) -> list[str]:
+    """Infer a missing zone from the area code. The candidate is still asked to confirm."""
+    if candidate.time_zone_source in {"export", "candidate"}:
+        return []
+    if candidate.time_zone_source != "area_code":
+        inferred = zone_from_area_code(candidate.phone)
+        if inferred is None:
+            return ["time_zone_unknown"]
+        candidate.time_zone = inferred
+        candidate.time_zone_source = "area_code"
+        session.add(candidate)
+    return ["time_zone_inferred"]
+
+
+def _time_zone_ask(check: Check, candidate: Candidate) -> str:
+    flags = set(check.flags or [])
+    if "time_zone_inferred" in flags:
+        return (
+            f"Your number looks like {zone_label(candidate.time_zone)} time. Reply with your time zone "
+            "if that's wrong (for example: Central time). "
+        )
+    if "time_zone_unknown" in flags:
+        return "Please also tell us your time zone (for example: Central time). "
+    return ""
+
+
+def _save_time_zone(session: Session, check: Check, candidate: Candidate, zone_name: str) -> None:
+    previous = candidate.time_zone
+    candidate.time_zone = zone_name
+    candidate.time_zone_source = "candidate"
+    session.add(candidate)
+    for ref in _refs(session, check.check_id):
+        if ref.time_zone in {None, previous}:
+            ref.time_zone = zone_name
+            session.add(ref)
+    check.flags = [flag for flag in (check.flags or []) if flag not in TIME_ZONE_FLAGS]
+    session.add(check)
+    record_event(session, check.check_id, "time_zone_confirmed", {"time_zone": zone_name, "previous": previous})
+
+
+def _acknowledge_time_zone(session: Session, check: Check, candidate: Candidate, config: ClientConfig) -> None:
+    """A reply that only gives a time zone is not a failed reference attempt."""
+    send_sms(
+        session,
+        check_id=check.check_id,
+        party="candidate",
+        intended_address=candidate.phone,
+        body=(
+            f"Thanks {candidate.first_name}, we saved {zone_label(candidate.time_zone)} time. "
+            f"Next, reply with your {config.references_required} references: name | relationship | "
+            "supervisor yes/no | title | organization | YYYY-MM to YYYY-MM | phone | email. "
+            f"check:{check.check_id}"
+        ),
+    )
 
 
 def _send_collect(session: Session, check: Check, candidate: Candidate, config: ClientConfig) -> None:
@@ -471,7 +545,8 @@ def _send_collect(session: Session, check: Check, candidate: Candidate, config: 
         + " For each person reply: name | relationship | supervisor yes/no | title | organization | "
         "YYYY-MM to YYYY-MM | phone | email. "
         f"Example: {sample_reply(config, candidate.candidate_id).splitlines()[0]} "
-        f"Keep this code in the reply: check:{check.check_id}"
+        + _time_zone_ask(check, candidate)
+        + f"Keep this code in the reply: check:{check.check_id}"
     )
     send_sms(session, check_id=check.check_id, party="candidate", intended_address=candidate.phone, body=body)
     check.collect_attempts += 1

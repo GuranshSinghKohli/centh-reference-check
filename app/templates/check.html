@@ -51,7 +51,7 @@
     <article class="bg-card border border-rule p-5 text-sm">
       <h2 class="font-serif text-2xl mb-3">This check</h2>
       <p>Phone {{ candidate.phone or "missing" }} · email {{ candidate.email or "missing" }}</p>
-      <p class="mt-1">Timezone {{ candidate.time_zone or "missing, calls use America/New_York" }}</p>
+      <p class="mt-1">Timezone {{ candidate.time_zone or "missing, calls use America/New_York" }}{% if candidate.time_zone_source == "area_code" %} (from area code, not confirmed){% elif candidate.time_zone_source == "candidate" %} (confirmed by candidate){% endif %}</p>
       {% if candidate.import_issues %}
         <p class="mt-2">Import notes: {{ candidate.import_issues | join(', ') }}</p>
       {% endif %}

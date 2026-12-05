@@ -5,7 +5,7 @@ from sqlmodel import select
 
 from app.client_config import load_client
 from app.db import get_session
-from app.models import Check, Reference
+from app.models import Candidate, Check, Message, Reference
 from app.samples import sample_reply
 from app.states import transition
 from app.workflow import cancel_check, handle_candidate_message, handle_inbound_sms, import_workbook
@@ -108,3 +108,64 @@ def test_a_new_check_is_allowed_after_cancelled_or_failed():
         ).all()
         assert {row.check_id for row in rows} == {cancelled.check_id, retry.check_id, third.check_id}
         assert [row.state for row in rows if row.check_id == third.check_id] == ["awaiting_references"]
+
+
+def _outbound_to(session, check_id, party):
+    return [
+        message
+        for message in session.exec(select(Message).where(Message.check_id == check_id)).all()
+        if message.direction == "outbound" and message.party == party
+    ]
+
+
+def test_missing_time_zone_is_inferred_and_the_first_message_asks_to_confirm():
+    with get_session() as session:
+        import_workbook(session, "sunrise_staffing")
+        check = check_for(session, "sunrise_staffing", "CAN-1006")
+        first = _outbound_to(session, check.check_id, "candidate")[0]
+        assert "time zone" in first.body.lower()
+        assert "eastern" in first.body.lower()
+        assert session.get(Candidate, "CAN-1006").time_zone == "America/New_York"
+        assert "time_zone_inferred" in check.flags
+
+        complete = check_for(session, "sunrise_staffing", "CAN-1001")
+        assert "time zone" not in _outbound_to(session, complete.check_id, "candidate")[0].body.lower()
+
+
+def test_candidate_reply_saves_their_time_zone():
+    with get_session() as session:
+        import_workbook(session, "sunrise_staffing")
+        check = check_for(session, "sunrise_staffing", "CAN-1006")
+        attempts = check.collect_attempts
+        handle_candidate_message(session, check.check_id, "I'm on Central time")
+        assert session.get(Candidate, "CAN-1006").time_zone == "America/Chicago"
+        check = session.get(Check, check.check_id)
+        assert "time_zone_inferred" not in check.flags
+        assert check.collect_attempts == attempts
+        assert "central" in _outbound_to(session, check.check_id, "candidate")[-1].body.lower()
+
+        import_workbook(session, "sunrise_staffing")
+        assert session.get(Candidate, "CAN-1006").time_zone == "America/Chicago"
+
+
+def test_time_zone_is_flagged_when_it_cannot_be_inferred():
+    from app.workflow import start_check
+
+    with get_session() as session:
+        session.add(
+            Candidate(
+                candidate_id="CAN-9001",
+                first_name="Robin",
+                last_name="Vale",
+                phone="+1 555-555-0100",
+                role="Registered Nurse",
+                hiring_stage="Selected",
+                time_zone=None,
+                import_issues=["missing_time_zone"],
+            )
+        )
+        session.commit()
+        check = start_check(session, "sunrise_staffing", "CAN-9001")
+        assert "time_zone_unknown" in check.flags
+        assert session.get(Candidate, "CAN-9001").time_zone is None
+        assert "time zone" in _outbound_to(session, check.check_id, "candidate")[0].body.lower()

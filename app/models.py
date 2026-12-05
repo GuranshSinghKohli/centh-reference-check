@@ -22,6 +22,7 @@ class Candidate(SQLModel, table=True):
     role: str = ""
     hiring_stage: str = ""
     time_zone: Optional[str] = None
+    time_zone_source: Optional[str] = None
     import_issues: list = Field(default_factory=list, sa_column=Column(JSON))
 
 
