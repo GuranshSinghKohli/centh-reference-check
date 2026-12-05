@@ -201,7 +201,7 @@ def handle_candidate_message(session: Session, check_id: str, body: str, from_nu
     if check.state != "awaiting_references":
         session.commit()
         return
-    parsed = _parse_reference_text(body)
+    parsed = _extract_references(session, check, body)
     _store_references(session, check, candidate, parsed.references)
     chosen = _fill_references(session, check, config)
     if chosen is None:
@@ -362,19 +362,30 @@ def handle_vapi_event(session: Session, payload: dict) -> None:
     config = load_client(check.client_id)
     candidate = _require_candidate(session, check.candidate_id)
     if not os.getenv("OPENAI_API_KEY"):
-        attempt.transcript = scrub_transcript(parsed["transcript"], detect_redactions(parsed["transcript"], allow_llm=False))
-        attempt.status = "completed"
-        attempt.ended_reason = "missing_openai_key"
-        attempt.ended_at = now()
-        session.add(attempt)
-        _to_review(session, check, config, "missing_openai_key")
+        _review_unscored_call(session, check, config, attempt, parsed["transcript"], "missing_openai_key")
         session.commit()
         return
-    from app.llm import extract_interview_llm
+    from app.llm import LLMError, extract_interview_llm
 
-    extract = extract_interview_llm(parsed["transcript"], [question.id for question in config.questions])
+    try:
+        extract = extract_interview_llm(parsed["transcript"], [question.id for question in config.questions])
+    except LLMError as exc:
+        record_event(session, check.check_id, "llm_fallback", {"task": "interview_extraction", "error": str(exc), "attempt_id": attempt.id})
+        _review_unscored_call(session, check, config, attempt, parsed["transcript"], "llm_unavailable")
+        session.commit()
+        return
     _finalize(session, check, ref, config, candidate, attempt, extract, parsed["transcript"], parsed.get("ended_reason") or "completed")
     session.commit()
+
+
+def _review_unscored_call(session: Session, check: Check, config: ClientConfig, attempt: CallAttempt, transcript: list[dict], reason: str) -> None:
+    """Interview scoring needs the model. Keep the scrubbed transcript and hand the check to a person."""
+    attempt.transcript = scrub_transcript(transcript, detect_redactions(transcript, allow_llm=False))
+    attempt.status = "completed"
+    attempt.ended_reason = reason
+    attempt.ended_at = now()
+    session.add(attempt)
+    _to_review(session, check, config, reason)
 
 
 def cancel_check(session: Session, check_id: str) -> None:
@@ -633,13 +644,41 @@ def _parse_reference_text(body: str) -> ExtractedReferenceList:
                 email=parts[7] if len(parts) > 7 and parts[7] else None,
             )
         )
-    if found:
-        return ExtractedReferenceList(references=found)
-    if os.getenv("OPENAI_API_KEY"):
-        from app.llm import extract_references_llm
+    return ExtractedReferenceList(references=found)
 
-        return extract_references_llm(body)
-    return ExtractedReferenceList()
+
+def _extract_references(session: Session, check: Check, body: str) -> ExtractedReferenceList:
+    """Rules first. The model only sees replies the rules could not read, and its output is checked against the text."""
+    ruled = _parse_reference_text(body)
+    # Without a phone-length digit run nothing could pass validation, so skip the model call.
+    if ruled.references or not os.getenv("OPENAI_API_KEY") or len(re.sub(r"\D", "", body)) < 10:
+        return ruled
+    from app.llm import LLMError, extract_references_llm
+
+    try:
+        extracted = extract_references_llm(body)
+    except LLMError as exc:
+        record_event(session, check.check_id, "llm_fallback", {"task": "reference_extraction", "error": str(exc)})
+        return ruled
+    checked = [_grounded(item, body) for item in extracted.references]
+    record_event(
+        session,
+        check.check_id,
+        "llm_references_extracted",
+        {"count": len(checked), "phones_dropped": sum(1 for before, after in zip(extracted.references, checked) if before.phone != after.phone)},
+    )
+    return ExtractedReferenceList(references=checked)
+
+
+def _grounded(item: ExtractedReference, body: str) -> ExtractedReference:
+    """Keep a phone or email only if it is in the candidate's own words."""
+    digits = re.sub(r"\D", "", body)
+    phone = normalize_phone(item.phone)
+    if phone is None or phone[-10:] not in digits:
+        item = item.model_copy(update={"phone": ""})
+    if item.email and item.email.lower() not in body.lower():
+        item = item.model_copy(update={"email": None})
+    return item
 
 
 def _store_references(session: Session, check: Check, candidate: Candidate, extracted: list[ExtractedReference]) -> None:

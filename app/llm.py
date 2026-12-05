@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import os
-from typing import Literal
+from typing import Literal, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 
 class ExtractedReference(BaseModel):
@@ -63,110 +63,108 @@ class NarrativeDraft(BaseModel):
     narrative: str
 
 
+class LLMError(Exception):
+    """The model could not produce a valid result. Callers fall back to rules or review."""
+
+
+Model = TypeVar("Model", bound=BaseModel)
+ATTEMPTS = 2
+
+
 def _client():
     from openai import OpenAI
 
-    return OpenAI(api_key=os.environ["OPENAI_API_KEY"])
+    return OpenAI(
+        api_key=os.environ["OPENAI_API_KEY"],
+        timeout=float(os.getenv("OPENAI_TIMEOUT_SECONDS", "20")),
+        # Retries happen in _parse, so one slow call cannot turn into three.
+        max_retries=0,
+    )
 
 
 def _model() -> str:
-    return os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    return os.getenv("OPENAI_MODEL") or "gpt-4o-mini"
+
+
+def _transient(exc: Exception) -> bool:
+    import openai
+
+    if isinstance(exc, (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError)):
+        return True
+    return isinstance(exc, (ValidationError, LLMError))
+
+
+def _parse(system: str, user: str, response_format: type[Model]) -> Model:
+    import openai
+
+    client = _client()
+    last: Exception | None = None
+    for attempt in range(ATTEMPTS):
+        try:
+            completion = client.chat.completions.parse(
+                model=_model(),
+                messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+                response_format=response_format,
+            )
+            message = completion.choices[0].message
+            if getattr(message, "refusal", None):
+                raise LLMError(f"model refused: {message.refusal}")
+            if message.parsed is None:
+                raise LLMError("model returned no parsed output")
+            return response_format.model_validate(message.parsed.model_dump())
+        except (openai.OpenAIError, ValidationError, LLMError) as exc:
+            last = exc
+            if not _transient(exc):
+                break
+    raise LLMError(f"{type(last).__name__}: {last}"[:300]) from last
+
+
+def _transcript_lines(transcript: list[dict]) -> str:
+    return "\n".join(f"[{line.get('t_seconds', 0)}] {line.get('speaker')}: {line.get('text')}" for line in transcript)
 
 
 def extract_references_llm(body: str) -> ExtractedReferenceList:
-    completion = _client().beta.chat.completions.parse(
-        model=_model(),
-        messages=[
-            {
-                "role": "system",
-                "content": (
-                    "Extract reference contacts from a candidate SMS. "
-                    "A supervisor is someone who managed the candidate. "
-                    "Dates should stay as written. Do not invent a phone number."
-                ),
-            },
-            {"role": "user", "content": body},
-        ],
-        response_format=ExtractedReferenceList,
+    return _parse(
+        "Extract reference contacts from a candidate SMS. "
+        "A supervisor is someone who managed the candidate. "
+        "Dates should stay as written. Copy phone numbers exactly as written and never invent one; "
+        "use an empty string when a person has no phone.",
+        body,
+        ExtractedReferenceList,
     )
-    parsed = completion.choices[0].message.parsed
-    if parsed is None:
-        raise ValueError("model returned no reference list")
-    return parsed
 
 
 def extract_interview_llm(transcript: list[dict], question_ids: list[str]) -> InterviewExtract:
-    lines = "\n".join(
-        f"[{line.get('t_seconds', 0)}] {line.get('speaker')}: {line.get('text')}" for line in transcript
+    return _parse(
+        "Extract what the reference recalled. Do not infer the candidate's claimed "
+        "title or dates; only use what the reference said. Every finding quote must be "
+        "copied from the transcript. Question ids to answer if present: "
+        + ", ".join(question_ids)
+        + ". Leave red_flags empty unless they described patient safety, a termination, "
+        "or a reliability problem. Do not include protected characteristics in findings.",
+        _transcript_lines(transcript),
+        InterviewExtract,
     )
-    completion = _client().beta.chat.completions.parse(
-        model=_model(),
-        messages=[
-            {
-                "role": "system",
-                "content": (
-                    "Extract what the reference recalled. Do not infer the candidate's claimed "
-                    "title or dates; only use what the reference said. Every finding quote must be "
-                    "copied from the transcript. Question ids to answer if present: "
-                    + ", ".join(question_ids)
-                    + ". Leave red_flags empty unless they described patient safety, a termination, "
-                    "or a reliability problem. Do not include protected characteristics in findings."
-                ),
-            },
-            {"role": "user", "content": lines},
-        ],
-        response_format=InterviewExtract,
-    )
-    parsed = completion.choices[0].message.parsed
-    if parsed is None:
-        raise ValueError("model returned no interview extract")
-    return parsed
 
 
 def draft_narrative_llm(packet: str) -> str:
-    completion = _client().beta.chat.completions.parse(
-        model=_model(),
-        messages=[
-            {
-                "role": "system",
-                "content": (
-                    "Write a short hiring-team narrative from the supplied findings only. "
-                    "Do not change the recommendation or the scores. Do not mention health, "
-                    "disability, pregnancy, age, religion, race, national origin, sexual orientation, "
-                    "gender identity, marital status, workers' compensation, or union activity."
-                ),
-            },
-            {"role": "user", "content": packet},
-        ],
-        response_format=NarrativeDraft,
-    )
-    parsed = completion.choices[0].message.parsed
-    if parsed is None:
-        raise ValueError("model returned no narrative")
-    return parsed.narrative.strip()
+    return _parse(
+        "Write a short hiring-team narrative from the supplied findings only. "
+        "Do not change the recommendation or the scores. Do not mention health, "
+        "disability, pregnancy, age, religion, race, national origin, sexual orientation, "
+        "gender identity, marital status, workers' compensation, or union activity.",
+        packet,
+        NarrativeDraft,
+    ).narrative.strip()
 
 
 def redact_with_llm(transcript: list[dict]) -> list[dict]:
-    lines = "\n".join(
-        f"[{line.get('t_seconds', 0)}] {line.get('speaker')}: {line.get('text')}" for line in transcript
+    parsed = _parse(
+        "Identify protected information a reference volunteered: medical or disability, "
+        "pregnancy or family status, age, religion, race or ethnicity, national origin, "
+        "sexual orientation, gender identity, marital status, workers' compensation, or "
+        "union activity. Return only the category and the timestamp. Do not quote the words.",
+        _transcript_lines(transcript),
+        RedactionList,
     )
-    completion = _client().beta.chat.completions.parse(
-        model=_model(),
-        messages=[
-            {
-                "role": "system",
-                "content": (
-                    "Identify protected information a reference volunteered: medical or disability, "
-                    "pregnancy or family status, age, religion, race or ethnicity, national origin, "
-                    "sexual orientation, gender identity, marital status, workers' compensation, or "
-                    "union activity. Return only the category and the timestamp. Do not quote the words."
-                ),
-            },
-            {"role": "user", "content": lines},
-        ],
-        response_format=RedactionList,
-    )
-    parsed = completion.choices[0].message.parsed
-    if parsed is None:
-        return []
     return [item.model_dump() for item in parsed.items]
