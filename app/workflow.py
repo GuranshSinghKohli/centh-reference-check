@@ -17,7 +17,7 @@ from app.client_config import ClientConfig, load_client
 from app.clock import now
 from app.guardrail import detect_redactions, scrub_plain, scrub_transcript
 from app.llm import ExtractedReference, ExtractedReferenceList, InterviewExtract
-from app.models import CallAttempt, Candidate, Check, Reference, ReferenceAssessment
+from app.models import CallAttempt, Candidate, Check, Message, Reference, ReferenceAssessment
 from app.normalize import (
     email_domain_matches_org,
     normalize_email,
@@ -30,7 +30,7 @@ from app.report import draft_narrative, keep_findings, quote_in_transcript, reco
 from app.samples import sample_reply
 from app.scheduling import slot_for_reply, within_window, zone
 from app.scoring import rollup, score_signal, score_source
-from app.states import open_check, record_event, transition
+from app.states import TERMINAL, open_check, record_event, transition
 from app.voice.simulate import build as build_simulation
 from app.voice.vapi import parse_end_of_call, place_call
 
@@ -103,7 +103,41 @@ def handle_inbound_sms(session: Session, from_number: str, body: str) -> None:
     if check_match:
         handle_candidate_message(session, check_match.group(1), body, from_number)
         return
-    raise LookupError("The message needs a check code.")
+    conversation = _open_conversation(session, from_number)
+    if conversation is None:
+        raise LookupError("No open conversation is waiting for a reply from this number.")
+    check_id, party = conversation
+    if party == "candidate":
+        handle_candidate_message(session, check_id, body, from_number)
+    else:
+        handle_reference_message(session, party, body, from_number)
+
+
+def _open_conversation(session: Session, from_number: str | None) -> tuple[str, str] | None:
+    """Most recent outbound SMS to this number whose party still owes a reply."""
+    sender = normalize_phone(from_number)
+    if not sender:
+        return None
+    outbound = session.exec(
+        select(Message)
+        .where(Message.direction == "outbound", Message.channel == "sms")
+        .order_by(Message.created_at.desc(), Message.id.desc())
+    ).all()
+    for message in outbound:
+        addresses = {normalize_phone(message.address_sent_to), normalize_phone(message.intended_address)}
+        if sender not in addresses:
+            continue
+        check = session.get(Check, message.check_id)
+        if check is None:
+            continue
+        if message.party == "candidate":
+            if check.state == "awaiting_references":
+                return check.check_id, "candidate"
+            continue
+        ref = session.get(Reference, message.party)
+        if ref is not None and ref.status == "contacted" and check.state not in TERMINAL:
+            return check.check_id, ref.ref_id
+    return None
 
 
 def handle_candidate_message(session: Session, check_id: str, body: str, from_number: str | None = None) -> None:
@@ -980,8 +1014,6 @@ def _attempt_from_vapi(session: Session, parsed: dict) -> CallAttempt | None:
 
 
 def _last_outbound(session: Session, check_id: str, party: str):
-    from app.models import Message
-
     rows = session.exec(
         select(Message).where(Message.check_id == check_id, Message.party == party, Message.direction == "outbound")
     ).all()
