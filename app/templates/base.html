@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Centh reference desk{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,520;9..144,600&family=Public+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            paper: "#f3efe6",
+            ink: "#1c1915",
+            tide: "#0f5c56",
+            clay: "#8d3b2c",
+            moss: "#1d6b3c",
+            rule: "#e4dacb",
+            card: "#fffcf7",
+            mute: "#6d655b"
+          },
+          fontFamily: {
+            sans: ["Public Sans", "sans-serif"],
+            serif: ["Fraunces", "serif"]
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="bg-paper text-ink font-sans antialiased min-h-screen">
+  <header class="border-b border-rule bg-paper/90 sticky top-0 z-10">
+    <div class="max-w-6xl mx-auto px-5 h-16 flex items-center justify-between gap-6">
+      <a href="/" class="font-serif text-[1.7rem] leading-none tracking-tight">Centh</a>
+      <nav class="flex items-center gap-6 text-sm">
+        <a href="/" class="hover:text-tide">Checks</a>
+        <a href="/clients" class="hover:text-tide">Clients</a>
+        <a href="http://127.0.0.1:8001" class="hover:text-tide">Mock ATS</a>
+      </nav>
+    </div>
+  </header>
+  <main class="max-w-6xl mx-auto px-5 py-8">
+    {% if notice %}
+      <p class="mb-6 border border-tide/30 bg-card px-4 py-3 text-sm" role="status">{{ notice }}</p>
+    {% endif %}
+    {% block body %}{% endblock %}
+  </main>
+</body>
+</html>

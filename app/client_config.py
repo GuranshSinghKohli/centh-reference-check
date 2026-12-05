@@ -1,67 +1,100 @@
-"""Per-client configuration. Onboarding a new client = adding one YAML file in clients/.
+"""Client YAML loaded into Pydantic. Workflow code reads this, never a client name."""
 
-Everything that legitimately differs between clients lives here; the workflow code reads it
-and never branches on a client's name.
-"""
-import os
-from functools import lru_cache
+from __future__ import annotations
+
+from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-CLIENTS_DIR = os.environ.get("REFCHECK_CLIENTS", os.path.join(os.path.dirname(__file__), "..", "clients"))
+
+CLIENTS_DIR = Path(__file__).resolve().parent.parent / "clients"
+
+
+class CallWindow(BaseModel):
+    start_hour: int = Field(ge=0, le=23)
+    end_hour: int = Field(ge=1, le=24)
+    weekdays_only: bool = True
+
+    @model_validator(mode="after")
+    def end_after_start(self) -> "CallWindow":
+        if self.end_hour <= self.start_hour:
+            raise ValueError("call_window.end_hour must be after start_hour")
+        return self
 
 
 class Question(BaseModel):
     id: str
     text: str
-    follow_up_hint: str | None = None   # what to probe if the answer is vague
+    follow_up_hint: str = ""
     required: bool = True
 
 
-class CallWindow(BaseModel):
-    start_hour: int = 9                 # in the reference's local time
-    end_hour: int = 18
-    weekdays_only: bool = True
-
-
 class AtsConfig(BaseModel):
-    type: str = "bullhorn_mock"         # which payload mapper to use
-    endpoint: str = "http://localhost:8001/ats/events"
-    send_on: list[str] = Field(default_factory=lambda: ["check_started", "check_completed", "check_failed", "check_cancelled"])
+    type: str
+    endpoint: str
+    send_on: list[str]
+
+    @field_validator("type")
+    @classmethod
+    def known_type(cls, value: str) -> str:
+        if value not in {"bullhorn", "vms"}:
+            raise ValueError("ats.type must be bullhorn or vms")
+        return value
+
+
+class ConfidenceThresholds(BaseModel):
+    high_min: int = 70
+    medium_min: int = 40
+
+    @model_validator(mode="after")
+    def ordered(self) -> "ConfidenceThresholds":
+        if not (0 <= self.medium_min < self.high_min <= 100):
+            raise ValueError("confidence thresholds must satisfy 0 <= medium < high <= 100")
+        return self
 
 
 class ClientConfig(BaseModel):
     client_id: str
-    name: str
-    eligible_stages: list[str] = Field(default_factory=lambda: ["Selected"])
-    references_required: int = 2
+    display_name: str
+    eligible_stages: list[str]
+    references_required: int = Field(ge=1, le=6)
     require_supervisor: bool = False
     max_years_since_worked_together: int | None = None
-    candidate_channels: list[str] = Field(default_factory=lambda: ["email", "sms"])   # preference order
-    reference_channels: list[str] = Field(default_factory=lambda: ["sms", "email"])
-    max_collect_attempts: int = 3
-    max_contact_attempts: int = 3
-    max_call_attempts: int = 3
-    call_window: CallWindow = Field(default_factory=CallWindow)
+    candidate_channels: list[str]
+    reference_channels: list[str]
+    max_collect_attempts: int = Field(ge=1, le=10)
+    max_contact_attempts: int = Field(ge=1, le=10)
+    max_call_attempts: int = Field(ge=1, le=10)
+    call_window: CallWindow
     disclose_ai_and_recording: bool = True
     questions: list[Question]
-    ats: AtsConfig = Field(default_factory=AtsConfig)
+    ats: AtsConfig
+    confidence: ConfidenceThresholds = Field(default_factory=ConfidenceThresholds)
+
+    @model_validator(mode="after")
+    def unique_questions(self) -> "ClientConfig":
+        ids = [q.id for q in self.questions]
+        if len(ids) != len(set(ids)):
+            raise ValueError("question ids must be unique")
+        if not self.eligible_stages:
+            raise ValueError("eligible_stages cannot be empty")
+        return self
 
 
-@lru_cache
-def load_clients() -> dict[str, ClientConfig]:
-    clients = {}
-    for fname in sorted(os.listdir(CLIENTS_DIR)):
-        if fname.endswith((".yaml", ".yml")):
-            with open(os.path.join(CLIENTS_DIR, fname)) as f:
-                cfg = ClientConfig(**yaml.safe_load(f))
-            clients[cfg.client_id] = cfg
-    return clients
+def load_client(client_id: str) -> ClientConfig:
+    path = CLIENTS_DIR / f"{client_id}.yaml"
+    if not path.exists():
+        raise FileNotFoundError(f"No client config for {client_id}")
+    raw = yaml.safe_load(path.read_text())
+    config = ClientConfig.model_validate(raw)
+    if config.client_id != client_id:
+        raise ValueError(f"{path.name} declares client_id {config.client_id}")
+    return config
 
 
-def get_client(client_id: str) -> ClientConfig:
-    clients = load_clients()
-    if client_id not in clients:
-        raise KeyError(f"Unknown client '{client_id}'. Known: {list(clients)}")
-    return clients[client_id]
+def list_clients() -> list[ClientConfig]:
+    configs = []
+    for path in sorted(CLIENTS_DIR.glob("*.yaml")):
+        configs.append(load_client(path.stem))
+    return configs

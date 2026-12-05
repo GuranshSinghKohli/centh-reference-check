@@ -1,0 +1,178 @@
+{% extends "base.html" %}
+{% block title %}{{ candidate.candidate_id }} · Centh{% endblock %}
+{% block body %}
+  <p class="text-sm text-mute mb-3"><a class="hover:text-tide" href="/">Checks</a> / {{ candidate.candidate_id }}</p>
+  <div class="flex flex-wrap items-end justify-between gap-4">
+    <div>
+      <h1 class="font-serif text-4xl tracking-tight">{{ candidate.first_name }} {{ candidate.last_name }}</h1>
+      <p class="mt-2 text-mute">{{ candidate.candidate_id }} · {{ candidate.role }} · {{ config.display_name }}</p>
+    </div>
+    <p class="font-serif text-3xl {% if check.overall_recommendation == 'review' %}text-clay{% elif check.overall_recommendation == 'clear' %}text-moss{% endif %}">
+      {{ check.overall_recommendation or check.state.replace('_', ' ') }}
+    </p>
+  </div>
+
+  {% set current = pipeline.index(check.state) if check.state in pipeline else -1 %}
+  <ol class="mt-6 flex flex-wrap gap-2 text-xs uppercase tracking-[0.12em]">
+    {% for stage in pipeline %}
+      <li class="px-2 py-1 border {% if check.state == stage %}border-ink bg-ink text-paper{% elif current > loop.index0 %}border-tide text-tide{% else %}border-rule text-mute{% endif %}">
+        {{ stage.replace('_', ' ') }}
+      </li>
+    {% endfor %}
+    {% if check.state not in pipeline %}
+      <li class="px-2 py-1 border border-clay text-clay">{{ check.state.replace('_', ' ') }}</li>
+    {% endif %}
+  </ol>
+
+  <section class="mt-8 grid lg:grid-cols-[1.4fr_1fr] gap-4">
+    <article class="bg-card border border-rule p-5">
+      <h2 class="font-serif text-2xl">Two scores, kept apart</h2>
+      <p class="mt-2 text-sm text-mute">Source is how much to trust this reference. Signal is what they said. The result is Review if any required reference is a low source or a concerning signal. Otherwise it is Clear.</p>
+      <dl class="mt-4 grid grid-cols-3 gap-3 text-sm">
+        <div><dt class="text-mute">Source</dt><dd class="text-lg">{{ check.source_confidence or "—" }}</dd></div>
+        <div><dt class="text-mute">Signal</dt><dd class="text-lg">{{ check.candidate_signal or "—" }}</dd></div>
+        <div><dt class="text-mute">Result</dt><dd class="text-lg">{{ check.overall_recommendation or "—" }}</dd></div>
+      </dl>
+      {% if check.report and check.report.narrative %}
+        <p class="mt-4 text-[15px] leading-relaxed">{{ check.report.narrative }}</p>
+      {% endif %}
+      {% if check.report and check.report.reasons %}
+        <ul class="mt-3 text-sm list-disc pl-5">
+          {% for reason in check.report.reasons %}<li>{{ reason }}</li>{% endfor %}
+        </ul>
+      {% endif %}
+      {% if check.state_reason %}
+        <p class="mt-3 text-sm text-mute">State reason: {{ check.state_reason.replace('_', ' ') }}</p>
+      {% endif %}
+      {% if check.flags %}
+        <p class="mt-2 text-sm">Flags: {{ check.flags | join(', ') }}</p>
+      {% endif %}
+    </article>
+    <article class="bg-card border border-rule p-5 text-sm">
+      <h2 class="font-serif text-2xl mb-3">This check</h2>
+      <p>Phone {{ candidate.phone or "missing" }} · email {{ candidate.email or "missing" }}</p>
+      <p class="mt-1">Timezone {{ candidate.time_zone or "missing, calls use America/New_York" }}</p>
+      {% if candidate.import_issues %}
+        <p class="mt-2">Import notes: {{ candidate.import_issues | join(', ') }}</p>
+      {% endif %}
+      <p class="mt-3">Call window {{ config.call_window.start_hour }}:00–{{ config.call_window.end_hour }}:00{% if config.call_window.weekdays_only %}, weekdays{% endif %} in {{ zone_name }}.</p>
+      <p class="mt-1">{% if window_open %}The window is open.{% else %}The window is closed. Automatic calls wait for the next opening. You can still record a simulated interview.{% endif %}</p>
+      <p class="mt-3 text-mute">Outbound SMS and calls go to {{ test_phone() }}. The intended number is stored on each message.</p>
+      {% if not terminal %}
+        <form method="post" action="/checks/{{ check.check_id }}/cancel" class="mt-4">
+          <button class="text-sm underline underline-offset-2" type="submit">Cancel this check</button>
+        </form>
+      {% endif %}
+    </article>
+  </section>
+
+  <section class="mt-8">
+    <h2 class="font-serif text-2xl mb-3">Time in stage</h2>
+    <ul class="flex flex-wrap gap-2 text-sm">
+      {% for span in spans %}
+        <li class="border border-rule bg-card px-3 py-2">{{ span.state.replace('_', ' ') }} · {{ span.seconds | duration }}{% if span.open %} · open{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <section class="mt-8">
+    <h2 class="font-serif text-2xl mb-3">References</h2>
+    <div class="space-y-3">
+      {% for ref in refs %}
+        {% set assessment = assessments.get(ref.ref_id) %}
+        <article class="bg-card border border-rule p-4">
+          <div class="flex flex-wrap justify-between gap-2">
+            <div>
+              <h3 class="font-medium">{{ ref.name }}</h3>
+              <p class="text-sm text-mute">{{ ref.relationship or "relationship not stated" }}{% if ref.is_supervisor %} · supervisor{% endif %} · {{ ref.organization or "no organization" }}</p>
+            </div>
+            <p class="text-sm">{{ ref.status }}{% if assessment %} · {{ assessment.source_score }}/100 {{ assessment.source_level }} · {{ assessment.candidate_signal }}{% endif %}</p>
+          </div>
+          <p class="mt-2 text-sm">Claimed {{ ref.claimed_title or "—" }}, {{ ref.claimed_from or "?" }} to {{ ref.claimed_to or "?" }}. Phone {{ ref.phone or "—" }}. Email {{ ref.email or "—" }}.</p>
+          {% if assessment %}
+            <ul class="mt-2 text-sm text-mute list-disc pl-5">
+              {% for reason in assessment.source_reasons %}<li>{{ reason }}</li>{% endfor %}
+              {% for reason in assessment.signal_reasons %}<li>{{ reason }}</li>{% endfor %}
+            </ul>
+          {% endif %}
+          {% if ref.status in ["contacted", "scheduled"] and not terminal %}
+            <form method="post" action="/references/{{ ref.ref_id }}/reply" class="mt-3 flex flex-wrap gap-2">
+              <button class="border border-ink px-3 py-1.5 text-sm" name="body" value="I'm free now" type="submit">They are free now</button>
+              <button class="border border-ink px-3 py-1.5 text-sm" name="body" value="Wednesday at 10:00" type="submit">Wednesday at 10:00</button>
+            </form>
+          {% endif %}
+          {% if ref.status in ["scheduled", "calling"] and check.state in ["scheduled", "interviewing"] %}
+            <form method="post" action="/references/{{ ref.ref_id }}/interview" class="mt-3 flex flex-wrap items-center gap-2">
+              <label class="text-sm" for="scenario-{{ ref.ref_id }}">Record the call</label>
+              <select id="scenario-{{ ref.ref_id }}" name="scenario" class="border border-rule bg-paper px-2 py-1.5 text-sm">
+                {% for value, label in scenarios %}
+                  <option value="{{ value }}">{{ label }}</option>
+                {% endfor %}
+              </select>
+              <button class="bg-tide text-paper px-3 py-1.5 text-sm" type="submit">Run interview</button>
+            </form>
+          {% endif %}
+        </article>
+      {% else %}
+        <p class="text-sm text-mute">No references yet. The candidate still has to send them.</p>
+      {% endfor %}
+    </div>
+  </section>
+
+  {% if check.report and check.report.findings %}
+    <section class="mt-8">
+      <h2 class="font-serif text-2xl mb-3">Findings, with the words that support them</h2>
+      <div class="space-y-3">
+        {% for finding in check.report.findings %}
+          <article class="bg-card border border-rule p-4">
+            <p class="text-sm">{{ finding.claim }}</p>
+            <blockquote class="mt-2 border-l-2 border-tide pl-3 text-sm italic">“{{ finding.quote }}”</blockquote>
+            <p class="mt-2 text-xs uppercase tracking-[0.12em] text-mute">{{ finding.ref_name or "Reference" }} · {{ finding.t_seconds | clock }} · {{ finding.sentiment }}</p>
+          </article>
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
+
+  {% if check.report and check.report.redactions %}
+    <section class="mt-8">
+      <h2 class="font-serif text-2xl mb-3">Redactions</h2>
+      <ul class="text-sm space-y-1">
+        {% for item in check.report.redactions %}
+          <li>1 item redacted: {{ item.category }} · {{ item.t_seconds | clock }}</li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+
+  {% if check.state == "awaiting_references" %}
+    <section class="mt-8 bg-card border border-rule p-5">
+      <h2 class="font-serif text-2xl">Candidate reply</h2>
+      <p class="text-sm text-mute mt-1">Paste the pipe-separated references, or submit a set that already satisfies this client's rules.</p>
+      <form method="post" action="/checks/{{ check.check_id }}/reply" class="mt-3 space-y-3">
+        <textarea name="body" rows="5" class="w-full border border-rule bg-paper p-3 text-sm" placeholder="{{ sample }}"></textarea>
+        <div class="flex flex-wrap gap-2">
+          <button class="bg-ink text-paper px-3 py-2 text-sm" type="submit">Record reply</button>
+          <button class="border border-ink px-3 py-2 text-sm" name="sample" value="1" type="submit">Use a valid sample</button>
+        </div>
+      </form>
+    </section>
+  {% endif %}
+
+  <section class="mt-8">
+    <h2 class="font-serif text-2xl mb-3">Messages</h2>
+    <ol class="space-y-2">
+      {% for message in messages %}
+        <li class="border border-rule bg-card px-4 py-3 text-sm">
+          <p class="text-xs uppercase tracking-[0.12em] text-mute">{{ message.direction }} · {{ message.party }} · {{ message.created_at.strftime("%b %d %H:%M") }} UTC</p>
+          <p class="mt-1 whitespace-pre-wrap">{{ message.body }}</p>
+          {% if message.direction == "outbound" %}
+            <p class="mt-1 text-mute">Sent to {{ message.address_sent_to }} · intended {{ message.intended_address or "—" }}</p>
+          {% endif %}
+        </li>
+      {% else %}
+        <li class="text-sm text-mute">No messages.</li>
+      {% endfor %}
+    </ol>
+  </section>
+{% endblock %}

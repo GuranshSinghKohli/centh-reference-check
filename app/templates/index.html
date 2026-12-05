@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Checks · Centh{% endblock %}
+{% block body %}
+  <div class="flex flex-wrap items-end justify-between gap-6 mb-8">
+    <div>
+      <p class="text-xs uppercase tracking-[0.16em] text-tide mb-2">Reference desk</p>
+      <h1 class="font-serif text-4xl tracking-tight">Checks in motion</h1>
+      <p class="mt-3 max-w-xl text-mute">One check per candidate per client. Scores are computed in code. The model only drafts language, and only from quotes that survived the guardrail.</p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      {% for client in clients %}
+        <form method="post" action="/clients/{{ client.client_id }}/import">
+          <button class="border border-ink px-3 py-2 text-sm hover:bg-ink hover:text-paper" type="submit">
+            Import {{ client.display_name }}
+          </button>
+        </form>
+      {% endfor %}
+    </div>
+  </div>
+
+  <section class="grid sm:grid-cols-3 gap-3 mb-8">
+    <article class="bg-card border border-rule px-4 py-4">
+      <p class="text-xs uppercase tracking-[0.14em] text-mute">Open checks</p>
+      <p class="font-serif text-3xl mt-1">{{ rows | length }}</p>
+    </article>
+    <article class="bg-card border border-rule px-4 py-4">
+      <p class="text-xs uppercase tracking-[0.14em] text-mute">Need a person</p>
+      <p class="font-serif text-3xl mt-1">{{ stuck | length }}</p>
+    </article>
+    <article class="bg-card border border-rule px-4 py-4">
+      <p class="text-xs uppercase tracking-[0.14em] text-mute">Average time in stage</p>
+      <ul class="mt-2 text-sm space-y-1">
+        {% for state, seconds in averages.items() %}
+          <li class="flex justify-between gap-4"><span>{{ state.replace('_', ' ') }}</span><span>{{ seconds | duration }}</span></li>
+        {% else %}
+          <li class="text-mute">Shows up once checks have a history.</li>
+        {% endfor %}
+      </ul>
+    </article>
+  </section>
+
+  {% if stuck %}
+    <section class="mb-8">
+      <h2 class="font-serif text-2xl mb-3">Where work is stuck</h2>
+      <ul class="divide-y divide-rule border border-rule bg-card">
+        {% for row in stuck %}
+          <li class="px-4 py-3 flex flex-wrap justify-between gap-2 text-sm">
+            <a class="hover:text-tide" href="/checks/{{ row.check.check_id }}">{{ row.candidate.candidate_id }} · {{ row.candidate.first_name }} {{ row.candidate.last_name }}</a>
+            <span>{{ row.check.state.replace('_', ' ') }}{% if row.check.state_reason %} · {{ row.check.state_reason.replace('_', ' ') }}{% endif %} · {{ row.age | duration }}</span>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+
+  {% if counts %}
+    <p class="text-sm text-mute mb-3">
+      {% for state, count in counts.items() %}{{ count }} {{ state.replace('_', ' ') }}{% if not loop.last %} · {% endif %}{% endfor %}
+    </p>
+  {% endif %}
+  {% include "partials/table.html" %}
+{% endblock %}

@@ -1,14 +1,27 @@
-import os, tempfile, pytest
+import os
+
+os.environ["DATABASE_URL"] = "sqlite://"
+os.environ["MESSAGING_MODE"] = "simulated"
+os.environ["REFCHECK_NOW"] = "2026-12-09T15:00:00+00:00"
+os.environ["NUDGE_AFTER_SECONDS"] = "1000000"
+os.environ["SCHEDULER_ENABLED"] = "0"
+os.environ["TEST_PHONE"] = "+15555550199"
+os.environ["OPENAI_API_KEY"] = ""
+
+import pytest
+
+from app.db import init_db, reset_db
+
 
 @pytest.fixture(autouse=True)
-def fresh_db(monkeypatch):
-    path = os.path.join(tempfile.mkdtemp(), "test.db")
-    import app.db as db
-    monkeypatch.setattr(db, "DB_PATH", path)
-    monkeypatch.setenv("MESSAGING_MODE", "simulated")
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    db.init_db()
-    from app.importer import import_workbook
-    import_workbook(os.path.join(os.path.dirname(__file__), "..", "data", "candidate-export.xlsx"))
+def fresh_database(monkeypatch):
+    reset_db()
+    init_db()
+
+    class _Response:
+        def raise_for_status(self):
+            return None
+
+    monkeypatch.setattr("app.ats.httpx.post", lambda *args, **kwargs: _Response())
     yield
+    reset_db()

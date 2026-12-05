@@ -1,0 +1,1 @@
+"""Mock ATS / VMS receiver."""

@@ -1,0 +1,271 @@
+"""Server-rendered desk for the reference check engine."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from sqlmodel import select
+
+from app.channels.sms import test_phone
+from app.client_config import list_clients, load_client
+from app.clock import now
+from app.db import get_session
+from app.metrics import average_seconds, current_stage_seconds, stage_spans
+from app.models import CallAttempt, Candidate, Check, Event, Message, Reference, ReferenceAssessment
+from app.samples import sample_reply
+from app.scheduling import within_window
+from app.states import TERMINAL
+from app.workflow import (
+    cancel_check,
+    effective_zone,
+    handle_candidate_message,
+    handle_inbound_sms,
+    handle_reference_message,
+    handle_vapi_event,
+    import_workbook,
+    record_simulated_outcome,
+)
+
+router = APIRouter()
+templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
+PIPELINE = [
+    "awaiting_references",
+    "contacting_references",
+    "scheduled",
+    "interviewing",
+    "reporting",
+    "completed",
+]
+SCENARIOS = [
+    ("strong", "Strong corroboration"),
+    ("mismatch", "Dates and title do not match"),
+    ("concerning", "Patient-safety concern, would not rehire"),
+    ("protected", "Reference volunteers medical information"),
+    ("generic", "Hesitant and generic"),
+    ("failed", "No answer"),
+]
+
+
+def _duration(seconds: int) -> str:
+    seconds = int(seconds)
+    days, rem = divmod(seconds, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes, _ = divmod(rem, 60)
+    if days:
+        return f"{days}d {hours}h"
+    if hours:
+        return f"{hours}h {minutes}m"
+    if minutes:
+        return f"{minutes}m"
+    return f"{seconds}s"
+
+
+def _clock(seconds: float) -> str:
+    total = max(0, int(seconds))
+    return f"{total // 60}:{total % 60:02d}"
+
+
+templates.env.filters["duration"] = _duration
+templates.env.filters["clock"] = _clock
+templates.env.globals["pipeline"] = PIPELINE
+templates.env.globals["test_phone"] = test_phone
+
+
+def _checks(session) -> list[dict]:
+    moment = now()
+    stuck_after = int(os.getenv("STUCK_AFTER_SECONDS", "172800"))
+    rows = []
+    events = session.exec(select(Event)).all()
+    by_check: dict[str, list[Event]] = {}
+    for event in events:
+        by_check.setdefault(event.check_id, []).append(event)
+    for check in session.exec(select(Check)).all():
+        candidate = session.get(Candidate, check.candidate_id)
+        spans = stage_spans(by_check.get(check.check_id, []), moment)
+        age = current_stage_seconds(by_check.get(check.check_id, []), moment)
+        stuck = check.state == "needs_review" or (
+            check.state not in TERMINAL and age >= stuck_after
+        )
+        rows.append(
+            {
+                "check": check,
+                "candidate": candidate,
+                "age": age,
+                "stuck": stuck,
+                "spans": spans,
+            }
+        )
+    rows.sort(key=lambda row: row["check"].updated_at, reverse=True)
+    return rows
+
+
+def _redirect(check_id: str, notice: str) -> RedirectResponse:
+    return RedirectResponse(f"/checks/{check_id}?notice={notice}", status_code=303)
+
+
+@router.get("/", response_class=HTMLResponse)
+def home(request: Request, notice: str | None = None):
+    with get_session() as session:
+        rows = _checks(session)
+        averages = average_seconds([row["spans"] for row in rows])
+        counts: dict[str, int] = {}
+        for row in rows:
+            counts[row["check"].state] = counts.get(row["check"].state, 0) + 1
+        return templates.TemplateResponse(
+            request,
+            "index.html",
+            {
+                "rows": rows,
+                "clients": list_clients(),
+                "counts": counts,
+                "averages": averages,
+                "stuck": [row for row in rows if row["stuck"]],
+                "notice": notice,
+                "duration": _duration,
+            },
+        )
+
+
+@router.get("/partials/checks", response_class=HTMLResponse)
+def checks_partial(request: Request):
+    with get_session() as session:
+        return templates.TemplateResponse(
+            request,
+            "partials/table.html",
+            {"rows": _checks(session), "duration": _duration},
+        )
+
+
+@router.get("/clients", response_class=HTMLResponse)
+def clients_page(request: Request):
+    return templates.TemplateResponse(request, "clients.html", {"clients": list_clients()})
+
+
+@router.post("/clients/{client_id}/import")
+def import_client(client_id: str):
+    try:
+        load_client(client_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    with get_session() as session:
+        summary = import_workbook(session, client_id)
+    notice = (
+        f"{summary['checks_started']} checks started for {client_id.replace('_', ' ')}, "
+        f"{summary['skipped_stage']} skipped for stage, {summary['needs_review']} need a person"
+    )
+    return RedirectResponse(f"/?notice={notice}", status_code=303)
+
+
+@router.get("/checks/{check_id}", response_class=HTMLResponse)
+def check_detail(request: Request, check_id: str, notice: str | None = None):
+    with get_session() as session:
+        check = session.get(Check, check_id)
+        if check is None:
+            raise HTTPException(404, "No check with that id")
+        candidate = session.get(Candidate, check.candidate_id)
+        config = load_client(check.client_id)
+        refs = session.exec(select(Reference).where(Reference.check_id == check_id)).all()
+        messages = session.exec(select(Message).where(Message.check_id == check_id)).all()
+        events = session.exec(select(Event).where(Event.check_id == check_id)).all()
+        attempts = []
+        assessments = {}
+        for ref in refs:
+            attempts.extend(session.exec(select(CallAttempt).where(CallAttempt.ref_id == ref.ref_id)).all())
+            rows = session.exec(select(ReferenceAssessment).where(ReferenceAssessment.ref_id == ref.ref_id)).all()
+            if rows:
+                assessments[ref.ref_id] = sorted(rows, key=lambda row: row.id or 0)[-1]
+        spans = stage_spans(list(events), now())
+        window_open = within_window(now(), effective_zone(candidate), config.call_window)
+        return templates.TemplateResponse(
+            request,
+            "check.html",
+            {
+                "check": check,
+                "candidate": candidate,
+                "config": config,
+                "refs": refs,
+                "messages": sorted(messages, key=lambda item: item.created_at),
+                "events": sorted(events, key=lambda item: (item.created_at, item.id or 0)),
+                "attempts": attempts,
+                "assessments": assessments,
+                "spans": spans,
+                "notice": notice,
+                "scenarios": SCENARIOS,
+                "window_open": window_open,
+                "zone_name": effective_zone(candidate),
+                "sample": sample_reply(config, check.candidate_id),
+                "terminal": check.state in TERMINAL,
+            },
+        )
+
+
+@router.post("/checks/{check_id}/reply")
+def candidate_reply(check_id: str, body: str = Form(""), sample: str = Form("")):
+    with get_session() as session:
+        check = session.get(Check, check_id)
+        if check is None:
+            raise HTTPException(404, "No check with that id")
+        config = load_client(check.client_id)
+        text = sample_reply(config, check.candidate_id) if sample else body
+        try:
+            handle_candidate_message(session, check_id, text, test_phone())
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+    return _redirect(check_id, "Candidate reply recorded")
+
+
+@router.post("/checks/{check_id}/cancel")
+def cancel(check_id: str):
+    with get_session() as session:
+        try:
+            cancel_check(session, check_id)
+        except Exception as exc:
+            raise HTTPException(400, str(exc)) from exc
+    return _redirect(check_id, "Check cancelled")
+
+
+@router.post("/references/{ref_id}/reply")
+def reference_reply(ref_id: str, body: str = Form(...)):
+    with get_session() as session:
+        ref = session.get(Reference, ref_id)
+        if ref is None:
+            raise HTTPException(404, "No reference with that id")
+        handle_reference_message(session, ref_id, body, test_phone())
+        check_id = ref.check_id
+    return _redirect(check_id, "Reference reply recorded")
+
+
+@router.post("/references/{ref_id}/interview")
+def interview(ref_id: str, scenario: str = Form("strong")):
+    with get_session() as session:
+        ref = session.get(Reference, ref_id)
+        if ref is None:
+            raise HTTPException(404, "No reference with that id")
+        record_simulated_outcome(session, ref_id, scenario)
+        check_id = ref.check_id
+    return _redirect(check_id, "Interview recorded")
+
+
+@router.post("/webhooks/twilio/sms")
+async def twilio_sms(request: Request):
+    form = await request.form()
+    body = str(form.get("Body") or "")
+    sender = str(form.get("From") or "")
+    with get_session() as session:
+        try:
+            handle_inbound_sms(session, sender, body)
+        except LookupError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    return HTMLResponse("<Response></Response>", media_type="text/xml")
+
+
+@router.post("/webhooks/vapi")
+async def vapi_webhook(request: Request):
+    payload = await request.json()
+    with get_session() as session:
+        handle_vapi_event(session, payload)
+    return {"ok": True}

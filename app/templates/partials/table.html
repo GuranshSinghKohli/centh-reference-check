@@ -1,0 +1,47 @@
+<div id="check-table" class="overflow-x-auto border border-rule bg-card" hx-get="/partials/checks" hx-trigger="every 8s" hx-swap="outerHTML">
+  <table class="w-full text-sm">
+    <thead class="text-left text-mute border-b border-rule">
+      <tr>
+        <th class="px-4 py-3 font-medium">Candidate</th>
+        <th class="px-4 py-3 font-medium">Client</th>
+        <th class="px-4 py-3 font-medium">Stage</th>
+        <th class="px-4 py-3 font-medium">Source</th>
+        <th class="px-4 py-3 font-medium">Signal</th>
+        <th class="px-4 py-3 font-medium">Result</th>
+        <th class="px-4 py-3 font-medium">In stage</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+        {% set check = row.check %}
+        {% set candidate = row.candidate %}
+        <tr class="border-b border-rule last:border-0 {% if row.stuck %}bg-[#f8efe8]{% endif %}">
+          <td class="px-4 py-3">
+            <a class="font-medium hover:text-tide" href="/checks/{{ check.check_id }}">
+              {{ candidate.first_name }} {{ candidate.last_name }}
+            </a>
+            <div class="text-mute text-xs mt-0.5">{{ candidate.candidate_id }} · {{ candidate.role }}</div>
+          </td>
+          <td class="px-4 py-3">{{ check.client_id.replace('_', ' ') }}</td>
+          <td class="px-4 py-3">{{ check.state.replace('_', ' ') }}</td>
+          <td class="px-4 py-3">{{ check.source_confidence or "—" }}</td>
+          <td class="px-4 py-3">{{ check.candidate_signal or "—" }}</td>
+          <td class="px-4 py-3">
+            {% if check.overall_recommendation == "clear" %}
+              <span class="text-moss">Clear</span>
+            {% elif check.overall_recommendation == "review" %}
+              <span class="text-clay">Review</span>
+            {% else %}
+              —
+            {% endif %}
+          </td>
+          <td class="px-4 py-3 whitespace-nowrap">{{ row.age | duration }}{% if row.stuck %} · stuck{% endif %}</td>
+        </tr>
+      {% else %}
+        <tr>
+          <td colspan="7" class="px-4 py-10 text-mute">No checks yet. Import a client to start from the candidate export.</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

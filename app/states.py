@@ -1,44 +1,84 @@
-"""Check lifecycle. Every state change goes through transition() so illegal jumps are impossible
-and every change is written to the event log (that log is the audit trail for the demo)."""
-from enum import Enum
+"""Every state change goes through transition() and writes an Event."""
 
+from __future__ import annotations
 
-class State(str, Enum):
-    AWAITING_REFERENCES = "awaiting_references"      # asked candidate, waiting for a reply
-    CONTACTING_REFERENCES = "contacting_references"  # reaching out to references to book calls
-    SCHEDULED = "scheduled"                          # at least one call booked, waiting for others
-    INTERVIEWING = "interviewing"                    # calls in progress
-    REPORTING = "reporting"                          # all calls done, building the report
-    COMPLETED = "completed"
-    NEEDS_REVIEW = "needs_review"                    # stuck: a human on our team should look
-    FAILED = "failed"
-    CANCELLED = "cancelled"
+from sqlmodel import Session
 
+from app.clock import now
+from app.models import Check, Event
 
-TERMINAL = {State.COMPLETED, State.FAILED, State.CANCELLED}
-
-ALLOWED = {
-    State.AWAITING_REFERENCES: {State.CONTACTING_REFERENCES, State.NEEDS_REVIEW, State.FAILED, State.CANCELLED},
-    State.CONTACTING_REFERENCES: {State.SCHEDULED, State.NEEDS_REVIEW, State.FAILED, State.CANCELLED,
-                                  State.AWAITING_REFERENCES},  # back, if a reference is unusable
-    State.SCHEDULED: {State.INTERVIEWING, State.CONTACTING_REFERENCES, State.NEEDS_REVIEW, State.FAILED,
-                      State.CANCELLED},
-    State.INTERVIEWING: {State.REPORTING, State.SCHEDULED, State.CONTACTING_REFERENCES, State.NEEDS_REVIEW,
-                         State.FAILED, State.CANCELLED},
-    State.REPORTING: {State.COMPLETED, State.NEEDS_REVIEW, State.FAILED},
-    State.NEEDS_REVIEW: {State.AWAITING_REFERENCES, State.CONTACTING_REFERENCES, State.SCHEDULED,
-                         State.FAILED, State.CANCELLED},
-    State.COMPLETED: set(),
-    State.FAILED: set(),
-    State.CANCELLED: set(),
+ALLOWED: dict[str, set[str]] = {
+    "awaiting_references": {"contacting_references", "needs_review", "failed", "cancelled"},
+    "contacting_references": {
+        "scheduled",
+        "awaiting_references",
+        "needs_review",
+        "failed",
+        "cancelled",
+    },
+    "scheduled": {"interviewing", "contacting_references", "needs_review", "failed", "cancelled"},
+    "interviewing": {"reporting", "scheduled", "needs_review", "failed", "cancelled"},
+    "reporting": {"completed", "needs_review", "failed"},
+    "needs_review": {
+        "awaiting_references",
+        "contacting_references",
+        "scheduled",
+        "interviewing",
+        "reporting",
+        "cancelled",
+        "failed",
+    },
+    "failed": set(),
+    "cancelled": set(),
+    "completed": set(),
 }
+
+TERMINAL = {"completed", "failed", "cancelled"}
 
 
 class InvalidTransition(Exception):
-    pass
+    def __init__(self, src: str, dst: str):
+        self.src = src
+        self.dst = dst
+        super().__init__(f"Cannot move a check from {src} to {dst}")
 
 
-def check_transition(current: str, new: State) -> None:
-    cur = State(current)
-    if new not in ALLOWED[cur]:
-        raise InvalidTransition(f"Cannot go from {cur.value} to {new.value}")
+def record_event(session: Session, check_id: str, event_type: str, payload: dict | None = None) -> Event:
+    event = Event(check_id=check_id, type=event_type, payload=payload or {}, created_at=now())
+    session.add(event)
+    return event
+
+
+def open_check(session: Session, check: Check) -> None:
+    """Record the initial state. Later changes must use transition()."""
+    check.created_at = check.created_at or now()
+    check.updated_at = now()
+    session.add(check)
+    record_event(
+        session,
+        check.check_id,
+        "state_changed",
+        {"from": None, "to": check.state, "reason": check.state_reason},
+    )
+
+
+def transition(session: Session, check: Check, new_state: str, reason: str | None = None) -> None:
+    if new_state == check.state:
+        return
+    allowed = ALLOWED.get(check.state, set())
+    if new_state not in allowed:
+        raise InvalidTransition(check.state, new_state)
+    previous = check.state
+    moment = now()
+    check.state = new_state
+    check.state_reason = reason
+    check.updated_at = moment
+    if new_state == "completed":
+        check.completed_at = moment
+    session.add(check)
+    record_event(
+        session,
+        check.check_id,
+        "state_changed",
+        {"from": previous, "to": new_state, "reason": reason},
+    )

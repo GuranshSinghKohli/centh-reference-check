@@ -1,382 +1,1011 @@
-"""The reference-check workflow. Business rules come from ClientConfig; this file never checks
-which client it is running for."""
-import json
+"""Reference-check flow. Branches on client config, never on a client name."""
+
+from __future__ import annotations
+
+import os
 import re
-from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
+import uuid
+from datetime import date, timedelta
+from pathlib import Path
 
-from . import ats, channels
-from .client_config import ClientConfig, get_client
-from .db import connect, log_event, new_id, now_iso, row_to_dict
-from .parsing import parse_references
-from .states import TERMINAL, State, check_transition
+from openpyxl import load_workbook
+from sqlmodel import Session, select
 
-TZ_WORDS = {
-    "eastern": "America/New_York", "et": "America/New_York", "est": "America/New_York", "edt": "America/New_York",
-    "central": "America/Chicago", "ct": "America/Chicago", "cst": "America/Chicago", "cdt": "America/Chicago",
-    "mountain": "America/Denver", "mt": "America/Denver", "mst": "America/Denver", "mdt": "America/Denver",
-    "pacific": "America/Los_Angeles", "pt": "America/Los_Angeles", "pst": "America/Los_Angeles",
-    "pdt": "America/Los_Angeles",
-}
+from app.ats import enqueue, retry_pending
+from app.channels.sms import record_inbound, send_sms
+from app.client_config import ClientConfig, load_client
+from app.clock import now
+from app.guardrail import detect_redactions, scrub_plain, scrub_transcript
+from app.llm import ExtractedReference, ExtractedReferenceList, InterviewExtract
+from app.models import CallAttempt, Candidate, Check, Reference, ReferenceAssessment
+from app.normalize import (
+    email_domain_matches_org,
+    normalize_email,
+    normalize_phone,
+    split_date_range,
+    today_from,
+    years_within,
+)
+from app.report import draft_narrative, keep_findings, quote_in_transcript, recommendation_reasons
+from app.samples import sample_reply
+from app.scheduling import slot_for_reply, within_window, zone
+from app.scoring import rollup, score_signal, score_source
+from app.states import open_check, record_event, transition
+from app.voice.simulate import build as build_simulation
+from app.voice.vapi import parse_end_of_call, place_call
+
+ROOT = Path(__file__).resolve().parent.parent
+WORKBOOK = ROOT / "data" / "candidate-export.xlsx"
+CHECK_CODE = re.compile(r"check:([A-Za-z0-9_]+:CAN-\d+)", re.I)
+REF_CODE = re.compile(r"ref:([A-Za-z0-9]+)", re.I)
+DECLINE = re.compile(r"\b(stop|decline|don't call|do not call|remove me|wrong number)\b", re.I)
+ACTIVE = {"contacted", "scheduled", "calling", "completed"}
 
 
-class EligibilityError(Exception):
-    pass
+def check_key(client_id: str, candidate_id: str) -> str:
+    return f"{client_id}:{candidate_id}"
 
 
-# ---------------------------------------------------------------- helpers
-
-def _get(conn, table: str, key: str, value: str) -> dict | None:
-    return row_to_dict(conn.execute(f"SELECT * FROM {table} WHERE {key} = ?", (value,)).fetchone())
-
-
-def _refs(conn, check_id: str) -> list[dict]:
-    rows = conn.execute("SELECT * FROM refs WHERE check_id = ? ORDER BY rowid", (check_id,)).fetchall()
-    return [row_to_dict(r) for r in rows]
+def effective_zone(candidate: Candidate, ref: Reference | None = None) -> str:
+    if ref and ref.time_zone:
+        return ref.time_zone
+    return candidate.time_zone or "America/New_York"
 
 
-def _add_flag(conn, check: dict, flag: str) -> None:
-    flags = check.get("flags") or []
+def import_workbook(session: Session, client_id: str, path: Path | None = None) -> dict:
+    config = load_client(client_id)
+    rows = _read_rows(path or WORKBOOK)
+    summary = {
+        "client_id": client_id,
+        "candidates": 0,
+        "checks_started": 0,
+        "needs_review": 0,
+        "skipped_stage": 0,
+        "already_open": 0,
+    }
+    for row in rows:
+        summary["candidates"] += 1
+        candidate = _upsert_candidate(session, row)
+        if candidate.hiring_stage not in config.eligible_stages:
+            summary["skipped_stage"] += 1
+            continue
+        check_id = check_key(config.client_id, candidate.candidate_id)
+        if session.get(Check, check_id):
+            summary["already_open"] += 1
+            continue
+        flags = [issue for issue in candidate.import_issues if issue == "missing_time_zone"]
+        check = Check(
+            check_id=check_id,
+            candidate_id=candidate.candidate_id,
+            client_id=config.client_id,
+            state="awaiting_references",
+            flags=flags,
+        )
+        open_check(session, check)
+        summary["checks_started"] += 1
+        if not _can_text_candidate(candidate, config):
+            _to_review(session, check, config, "missing_phone")
+            summary["needs_review"] += 1
+            continue
+        _send_collect(session, check, candidate, config)
+    session.commit()
+    return summary
+
+
+def handle_inbound_sms(session: Session, from_number: str, body: str) -> None:
+    ref_match = REF_CODE.search(body)
+    if ref_match:
+        ref = session.get(Reference, ref_match.group(1))
+        if ref is not None:
+            handle_reference_message(session, ref.ref_id, body, from_number)
+            return
+    check_match = CHECK_CODE.search(body)
+    if check_match:
+        handle_candidate_message(session, check_match.group(1), body, from_number)
+        return
+    raise LookupError("The message needs a check code.")
+
+
+def handle_candidate_message(session: Session, check_id: str, body: str, from_number: str | None = None) -> None:
+    check = _require_check(session, check_id)
+    config = load_client(check.client_id)
+    candidate = _require_candidate(session, check.candidate_id)
+    record_inbound(session, check_id=check.check_id, party="candidate", from_address=from_number or candidate.phone, body=body)
+    if check.state != "awaiting_references":
+        session.commit()
+        return
+    parsed = _parse_reference_text(body)
+    _store_references(session, check, candidate, parsed.references)
+    chosen = _fill_references(session, check, config)
+    if chosen is None:
+        _ask_again(session, check, candidate, config)
+        session.commit()
+        return
+    _contact_references(session, check, candidate, config, chosen)
+    transition(session, check, "contacting_references", "references_collected")
+    record_event(session, check.check_id, "references_collected", {"count": len(chosen)})
+    _refresh_schedule_state(session, check, config)
+    session.commit()
+
+
+def handle_reference_message(session: Session, ref_id: str, body: str, from_number: str | None = None) -> None:
+    ref = _require_ref(session, ref_id)
+    check = _require_check(session, ref.check_id)
+    config = load_client(check.client_id)
+    candidate = _require_candidate(session, check.candidate_id)
+    record_inbound(session, check_id=check.check_id, party=ref.ref_id, from_address=from_number or ref.phone, body=body)
+    if DECLINE.search(body):
+        ref.status = "declined"
+        session.add(ref)
+        _ensure_coverage(session, check, config, candidate)
+        session.commit()
+        return
+    try:
+        when, reason = slot_for_reply(body, effective_zone(candidate, ref), config.call_window, now())
+    except ValueError:
+        ref.contact_attempts += 1
+        session.add(ref)
+        if ref.contact_attempts >= config.max_contact_attempts:
+            ref.status = "unreachable"
+            _ensure_coverage(session, check, config, candidate)
+        else:
+            send_sms(
+                session,
+                check_id=check.check_id,
+                party=ref.ref_id,
+                intended_address=ref.phone,
+                body=(
+                    f"Thanks {ref.name.split()[0]}. Reply with a weekday and a time, or say now if you are free. "
+                    f"check:{check.check_id} ref:{ref.ref_id}"
+                ),
+            )
+        session.commit()
+        return
+    ref.status = "scheduled"
+    ref.scheduled_at = when
+    session.add(ref)
+    send_sms(
+        session,
+        check_id=check.check_id,
+        party=ref.ref_id,
+        intended_address=ref.phone,
+        body=(
+            f"Scheduled. We will call around {_format_local(when, effective_zone(candidate, ref))} "
+            f"({reason.replace('_', ' ')}). check:{check.check_id} ref:{ref.ref_id}"
+        ),
+    )
+    record_event(session, check.check_id, "call_scheduled", {"ref_id": ref.ref_id, "at": when.isoformat(), "reason": reason})
+    _refresh_schedule_state(session, check, config)
+    session.commit()
+
+
+def start_call(session: Session, ref_id: str, *, force: bool = False, simulate: bool = False, commit: bool = True) -> CallAttempt | None:
+    ref = _require_ref(session, ref_id)
+    check = _require_check(session, ref.check_id)
+    config = load_client(check.client_id)
+    candidate = _require_candidate(session, check.candidate_id)
+    if ref.status == "calling":
+        existing = _open_attempt(session, ref.ref_id)
+        if commit:
+            session.commit()
+        return existing
+    if ref.status not in {"scheduled", "contacted"} and not force:
+        if commit:
+            session.commit()
+        return None
+    if not force and ref.scheduled_at and ref.scheduled_at > now():
+        if commit:
+            session.commit()
+        return None
+    if not force and not within_window(now(), effective_zone(candidate, ref), config.call_window):
+        if ref.scheduled_at and ref.scheduled_at <= now():
+            ref.scheduled_at = slot_for_reply("now", effective_zone(candidate, ref), config.call_window, now())[0]
+            session.add(ref)
+        if commit:
+            session.commit()
+        return None
+    if check.state == "scheduled":
+        transition(session, check, "interviewing", "call_started")
+    elif check.state != "interviewing":
+        if commit:
+            session.commit()
+        return None
+    attempt = CallAttempt(ref_id=ref.ref_id, status="in_progress", started_at=now())
+    session.add(attempt)
+    session.flush()
+    ref.status = "calling"
+    ref.call_attempts += 1
+    session.add(ref)
+    record_event(session, check.check_id, "call_started", {"ref_id": ref.ref_id, "attempt_id": attempt.id})
+    if not simulate and os.getenv("MESSAGING_MODE") == "live":
+        try:
+            attempt.vapi_call_id = place_call(
+                config=config,
+                candidate_name=f"{candidate.first_name} {candidate.last_name}",
+                reference_name=ref.name,
+                attempt_id=attempt.id or 0,
+            )
+        except Exception as exc:
+            attempt.status = "failed"
+            attempt.ended_reason = str(exc)[:300]
+            attempt.ended_at = now()
+            ref.status = "scheduled"
+            if check.state == "interviewing":
+                transition(session, check, "scheduled", "vapi_error")
+    else:
+        attempt.vapi_call_id = f"sim-{attempt.id}"
+    session.add(attempt)
+    if commit:
+        session.commit()
+    return attempt
+
+
+def record_simulated_outcome(session: Session, ref_id: str, scenario: str) -> None:
+    ref = _require_ref(session, ref_id)
+    check = _require_check(session, ref.check_id)
+    config = load_client(check.client_id)
+    candidate = _require_candidate(session, check.candidate_id)
+    attempt = _open_attempt(session, ref.ref_id)
+    if attempt is None:
+        attempt = start_call(session, ref.ref_id, force=True, simulate=True, commit=False)
+    if attempt is None:
+        session.commit()
+        return
+    if scenario == "failed":
+        _fail_call(session, check, ref, config, candidate, attempt)
+        session.commit()
+        return
+    extract, transcript = build_simulation(scenario, candidate, ref)
+    _finalize(session, check, ref, config, candidate, attempt, extract, transcript, "simulated")
+    session.commit()
+
+
+def handle_vapi_event(session: Session, payload: dict) -> None:
+    parsed = parse_end_of_call(payload)
+    if not parsed or not parsed.get("transcript"):
+        return
+    attempt = _attempt_from_vapi(session, parsed)
+    if attempt is None or attempt.status != "in_progress":
+        return
+    ref = _require_ref(session, attempt.ref_id)
+    check = _require_check(session, ref.check_id)
+    config = load_client(check.client_id)
+    candidate = _require_candidate(session, check.candidate_id)
+    if not os.getenv("OPENAI_API_KEY"):
+        attempt.transcript = scrub_transcript(parsed["transcript"], detect_redactions(parsed["transcript"], allow_llm=False))
+        attempt.status = "completed"
+        attempt.ended_reason = "missing_openai_key"
+        attempt.ended_at = now()
+        session.add(attempt)
+        _to_review(session, check, config, "missing_openai_key")
+        session.commit()
+        return
+    from app.llm import extract_interview_llm
+
+    extract = extract_interview_llm(parsed["transcript"], [question.id for question in config.questions])
+    _finalize(session, check, ref, config, candidate, attempt, extract, parsed["transcript"], parsed.get("ended_reason") or "completed")
+    session.commit()
+
+
+def cancel_check(session: Session, check_id: str) -> None:
+    check = _require_check(session, check_id)
+    transition(session, check, "cancelled", "cancelled_by_operator")
+    session.commit()
+
+
+def run_due(session: Session) -> None:
+    nudge_after = int(os.getenv("NUDGE_AFTER_SECONDS", "3600"))
+    moment = now()
+    checks = session.exec(select(Check)).all()
+    for check in checks:
+        if check.state in {"completed", "failed", "cancelled"}:
+            continue
+        config = load_client(check.client_id)
+        candidate = session.get(Candidate, check.candidate_id)
+        if candidate is None:
+            continue
+        if check.state == "awaiting_references":
+            _nudge_candidate(session, check, candidate, config, nudge_after, moment)
+        for ref in _refs(session, check.check_id):
+            if ref.status == "contacted":
+                _nudge_reference(session, check, ref, config, nudge_after, moment)
+            if ref.status == "scheduled" and ref.scheduled_at and ref.scheduled_at <= moment:
+                start_call(session, ref.ref_id, commit=False)
+    retry_pending(session, lambda client_id: load_client(client_id).ats.endpoint)
+    session.commit()
+
+
+def _read_rows(path: Path) -> list[dict]:
+    workbook = load_workbook(path, data_only=True)
+    sheet = workbook.active
+    rows = list(sheet.iter_rows(values_only=True))
+    header = [str(cell).strip() if cell is not None else "" for cell in rows[0]]
+    index = {name: position for position, name in enumerate(header)}
+
+    def value(row, column: str) -> str | None:
+        cell = row[index[column]] if column in index else None
+        if cell is None:
+            return None
+        text = str(cell).strip()
+        return text or None
+
+    parsed = []
+    for row in rows[1:]:
+        if not row or not row[index["candidate_id"]]:
+            continue
+        parsed.append(
+            {
+                "candidate_id": value(row, "candidate_id"),
+                "first_name": value(row, "first_name") or "",
+                "last_name": value(row, "last_name") or "",
+                "email": value(row, "primary_email"),
+                "phone": value(row, "primary_phone"),
+                "role": value(row, "role") or "",
+                "hiring_stage": value(row, "hiring_stage") or "",
+                "time_zone": value(row, "time_zone"),
+            }
+        )
+    return parsed
+
+
+def _upsert_candidate(session: Session, row: dict) -> Candidate:
+    issues = []
+    if not row["time_zone"]:
+        issues.append("missing_time_zone")
+    if not row["email"]:
+        issues.append("missing_email")
+    if not row["phone"]:
+        issues.append("missing_phone")
+    candidate = session.get(Candidate, row["candidate_id"])
+    if candidate is None:
+        candidate = Candidate(candidate_id=row["candidate_id"])
+    candidate.first_name = row["first_name"]
+    candidate.last_name = row["last_name"]
+    candidate.email = row["email"]
+    candidate.phone = row["phone"]
+    candidate.role = row["role"]
+    candidate.hiring_stage = row["hiring_stage"]
+    candidate.time_zone = row["time_zone"]
+    candidate.import_issues = issues
+    session.add(candidate)
+    session.flush()
+    return candidate
+
+
+def _can_text_candidate(candidate: Candidate, config: ClientConfig) -> bool:
+    return "sms" in config.candidate_channels and bool(normalize_phone(candidate.phone))
+
+
+def _send_collect(session: Session, check: Check, candidate: Candidate, config: ClientConfig) -> None:
+    if check.collect_attempts >= config.max_collect_attempts:
+        _to_review(session, check, config, "max_collect_attempts")
+        return
+    rules = [f"Please reply with {config.references_required} references."]
+    if config.require_supervisor:
+        rules.append("At least one must have supervised you.")
+    if config.max_years_since_worked_together:
+        rules.append(
+            f"Each person should have worked with you in the last {config.max_years_since_worked_together} years."
+        )
+    body = (
+        f"Hi {candidate.first_name}, {config.display_name} is completing your reference check. "
+        + " ".join(rules)
+        + " For each person reply: name | relationship | supervisor yes/no | title | organization | "
+        "YYYY-MM to YYYY-MM | phone | email. "
+        f"Example: {sample_reply(config, candidate.candidate_id).splitlines()[0]} "
+        f"Keep this code in the reply: check:{check.check_id}"
+    )
+    send_sms(session, check_id=check.check_id, party="candidate", intended_address=candidate.phone, body=body)
+    check.collect_attempts += 1
+    check.updated_at = now()
+    session.add(check)
+
+
+def _ask_again(session: Session, check: Check, candidate: Candidate, config: ClientConfig) -> None:
+    refs = _refs(session, check.check_id)
+    problems = []
+    usable = [ref for ref in refs if ref.status in ACTIVE or ref.status == "collected"]
+    if len(usable) < config.references_required:
+        problems.append(
+            f"this check needs {config.references_required} references and {len(usable)} meet the rules so far"
+        )
+    if config.require_supervisor and not any(ref.is_supervisor for ref in usable):
+        problems.append("at least one reference must be a supervisor")
+    if any(ref.status == "rejected" for ref in refs):
+        problems.append("a reference was outside the client's rules and was not contacted")
+    detail = "; ".join(problems) or "those details could not be read"
+    if check.collect_attempts >= config.max_collect_attempts:
+        _to_review(session, check, config, "max_collect_attempts")
+        return
+    send_sms(
+        session,
+        check_id=check.check_id,
+        party="candidate",
+        intended_address=candidate.phone,
+        body=(
+            f"Thanks {candidate.first_name}. We still need a complete set ({detail}). "
+            "Use name | relationship | supervisor yes/no | title | organization | YYYY-MM to YYYY-MM | phone | email. "
+            f"check:{check.check_id}"
+        ),
+    )
+    check.collect_attempts += 1
+    session.add(check)
+
+
+def _parse_reference_text(body: str) -> ExtractedReferenceList:
+    found: list[ExtractedReference] = []
+    for raw_line in re.split(r"[\n]+", body):
+        line = re.sub(r"^\d+[\).\]]\s*", "", raw_line.strip())
+        if not line or line.lower().startswith("example:") or line.count("|") < 6:
+            continue
+        parts = [part.strip() for part in line.split("|")]
+        start, end = split_date_range(parts[5])
+        phone = normalize_phone(parts[6])
+        if not parts[0] or not phone:
+            continue
+        relationship = parts[1]
+        supervisor_flag = parts[2].lower()
+        is_supervisor = supervisor_flag in {"yes", "y", "true", "supervisor"} or "supervisor" in relationship.lower()
+        found.append(
+            ExtractedReference(
+                name=parts[0],
+                relationship=relationship,
+                is_supervisor=is_supervisor,
+                claimed_title=parts[3] or None,
+                organization=parts[4] or None,
+                claimed_from=start,
+                claimed_to=end,
+                phone=parts[6],
+                email=parts[7] if len(parts) > 7 and parts[7] else None,
+            )
+        )
+    if found:
+        return ExtractedReferenceList(references=found)
+    if os.getenv("OPENAI_API_KEY"):
+        from app.llm import extract_references_llm
+
+        return extract_references_llm(body)
+    return ExtractedReferenceList()
+
+
+def _store_references(session: Session, check: Check, candidate: Candidate, extracted: list[ExtractedReference]) -> None:
+    existing = _refs(session, check.check_id)
+    known_phones = {normalize_phone(ref.phone) for ref in existing}
+    for item in extracted:
+        phone = normalize_phone(item.phone)
+        if phone and phone in known_phones:
+            continue
+        ref = Reference(
+            ref_id=uuid.uuid4().hex[:12],
+            check_id=check.check_id,
+            name=item.name,
+            phone=item.phone,
+            email=normalize_email(item.email),
+            relationship=item.relationship,
+            is_supervisor=item.is_supervisor,
+            organization=item.organization,
+            claimed_title=item.claimed_title,
+            claimed_from=item.claimed_from,
+            claimed_to=item.claimed_to,
+            email_domain_matches_org=email_domain_matches_org(item.email, item.organization),
+            time_zone=candidate.time_zone,
+            status="collected",
+        )
+        equals, ring = _contact_risk(session, ref, candidate)
+        if equals or ring:
+            _flag(check, "self_contact" if equals else "reference_ring")
+            if equals and ring:
+                _flag(check, "reference_ring")
+        session.add(ref)
+        if phone:
+            known_phones.add(phone)
+    session.flush()
+
+
+def _fill_references(session: Session, check: Check, config: ClientConfig) -> list[Reference] | None:
+    refs = _refs(session, check.check_id)
+    today = today_from(now())
+    already = [ref for ref in refs if ref.status in ACTIVE]
+    pool = []
+    for ref in refs:
+        if ref.status in ACTIVE or ref.status in {"declined", "unreachable", "calling"}:
+            continue
+        ok, reason = _acceptable(ref, config, today)
+        if ok:
+            ref.status = "collected"
+            pool.append(ref)
+        else:
+            ref.status = "rejected"
+            record_event(session, check.check_id, "reference_rejected", {"ref_id": ref.ref_id, "reason": reason})
+        session.add(ref)
+    need = config.references_required - len(already)
+    if need <= 0 and _supervisor_ok(config, already):
+        return []
+    pool.sort(key=lambda ref: (0 if ref.is_supervisor else 1, _date_desc(ref.claimed_to)))
+    if config.require_supervisor and not _supervisor_ok(config, already) and not any(ref.is_supervisor for ref in pool):
+        return None
+    chosen: list[Reference] = []
+    for ref in pool:
+        if len(chosen) >= need:
+            break
+        chosen.append(ref)
+    if len(chosen) < max(need, 0):
+        return None
+    if config.require_supervisor and not _supervisor_ok(config, already + chosen):
+        return None
+    return chosen
+
+
+def _acceptable(ref: Reference, config: ClientConfig, today: date) -> tuple[bool, str]:
+    if config.max_years_since_worked_together is not None:
+        if not years_within(ref.claimed_to, today, config.max_years_since_worked_together):
+            return False, "outside_recency_window"
+    if not normalize_phone(ref.phone):
+        return False, "missing_phone"
+    return True, ""
+
+
+def _supervisor_ok(config: ClientConfig, refs: list[Reference]) -> bool:
+    if not config.require_supervisor:
+        return True
+    return any(ref.is_supervisor for ref in refs)
+
+
+def _contact_references(session: Session, check: Check, candidate: Candidate, config: ClientConfig, chosen: list[Reference]) -> None:
+    for ref in chosen:
+        ref.status = "contacted"
+        ref.contact_attempts += 1
+        session.add(ref)
+        disclosure = ""
+        if config.disclose_ai_and_recording:
+            disclosure = "An AI assistant will call, and the call is recorded. "
+        send_sms(
+            session,
+            check_id=check.check_id,
+            party=ref.ref_id,
+            intended_address=ref.phone,
+            body=(
+                f"Hi {ref.name.split()[0]}, {config.display_name} is checking a reference for "
+                f"{candidate.first_name} {candidate.last_name}. {disclosure}"
+                "Reply with a time to talk, or say now if you are free. "
+                f"check:{check.check_id} ref:{ref.ref_id}"
+            ),
+        )
+
+
+def _refresh_schedule_state(session: Session, check: Check, config: ClientConfig) -> None:
+    refs = [ref for ref in _refs(session, check.check_id) if ref.status in ACTIVE]
+    if len(refs) < config.references_required or not _supervisor_ok(config, refs):
+        return
+    if any(ref.status == "calling" for ref in refs):
+        return
+    if any(ref.status == "contacted" for ref in refs):
+        return
+    pending = any(ref.status == "scheduled" for ref in refs)
+    done = all(ref.status == "completed" for ref in refs)
+    if pending and check.state == "contacting_references":
+        transition(session, check, "scheduled", "references_scheduled")
+    elif pending and check.state == "interviewing":
+        transition(session, check, "scheduled", "waiting_for_next_call")
+    elif done:
+        _try_finish(session, check, config)
+
+
+def _finalize(
+    session: Session,
+    check: Check,
+    ref: Reference,
+    config: ClientConfig,
+    candidate: Candidate,
+    attempt: CallAttempt,
+    extract: InterviewExtract,
+    transcript: list[dict],
+    ended_reason: str,
+) -> None:
+    redactions = detect_redactions(transcript)
+    clean = scrub_transcript(transcript, redactions)
+    findings = [item.model_dump() for item in extract.findings]
+    example_count = sum(1 for item in extract.concrete_examples if quote_in_transcript(item.quote, clean))
+    equals, ring = _contact_risk(session, ref, candidate)
+    if equals:
+        _flag(check, "self_contact")
+    if ring:
+        _flag(check, "reference_ring")
+    source = score_source(
+        relationship_confirmed=extract.relationship_confirmed,
+        claimed_from=ref.claimed_from,
+        claimed_to=ref.claimed_to,
+        recalled_from=scrub_plain(extract.recalled_from),
+        recalled_to=scrub_plain(extract.recalled_to),
+        claimed_title=ref.claimed_title,
+        recalled_title=scrub_plain(extract.recalled_title),
+        supervisor_confirmed=extract.supervisor_confirmed,
+        email_domain_matches_org=ref.email_domain_matches_org,
+        concrete_examples=example_count,
+        equals_candidate_contact=equals,
+        reference_ring=ring,
+        high_min=config.confidence.high_min,
+        medium_min=config.confidence.medium_min,
+    )
+    if source.dates_overlap is False:
+        _attach_finding(
+            findings,
+            clean,
+            extract.recalled_from or extract.recalled_to or "",
+            "Recalled dates do not overlap the dates the candidate claimed.",
+        )
+    if source.title_match is False:
+        _attach_finding(
+            findings,
+            clean,
+            extract.recalled_title or "",
+            "Recalled role does not match the title the candidate claimed.",
+        )
+    kept = keep_findings(findings, clean)
+    signal, signal_reasons = score_signal(
+        red_flags=list(extract.red_flags),
+        would_rehire=extract.would_rehire,
+        mostly_generic=extract.mostly_generic,
+    )
+    attempt.status = "completed"
+    attempt.ended_at = now()
+    attempt.ended_reason = ended_reason
+    attempt.transcript = clean
+    attempt.recalled_title = scrub_plain(extract.recalled_title)
+    attempt.recalled_from = scrub_plain(extract.recalled_from)
+    attempt.recalled_to = scrub_plain(extract.recalled_to)
+    attempt.relationship_confirmed = extract.relationship_confirmed
+    attempt.supervisor_confirmed = extract.supervisor_confirmed
+    attempt.structured_answers = {
+        "would_rehire": extract.would_rehire,
+        "red_flags": list(extract.red_flags),
+        "mostly_generic": extract.mostly_generic,
+        "answers": {key: scrub_plain(value) for key, value in extract.answers.items()},
+        "findings": kept,
+        "source_score": source.score,
+        "source_level": source.level,
+    }
+    session.add(attempt)
+    assessment = ReferenceAssessment(
+        ref_id=ref.ref_id,
+        call_attempt_id=attempt.id,
+        source_score=source.score,
+        source_level=source.level,
+        source_reasons=source.reasons,
+        candidate_signal=signal,
+        signal_reasons=signal_reasons,
+        findings=[{**item, "ref_id": ref.ref_id, "ref_name": ref.name} for item in kept],
+        redactions=[{"category": item["category"], "t_seconds": item["t_seconds"], "ref_id": ref.ref_id} for item in redactions],
+    )
+    session.add(assessment)
+    ref.status = "completed"
+    session.add(ref)
+    for item in redactions:
+        record_event(
+            session,
+            check.check_id,
+            "redaction",
+            {"category": item["category"], "t_seconds": item["t_seconds"], "ref_id": ref.ref_id},
+        )
+    record_event(session, check.check_id, "assessment_recorded", {"ref_id": ref.ref_id, "source_level": source.level, "signal": signal})
+    finished = _try_finish(session, check, config)
+    if not finished:
+        _refresh_schedule_state(session, check, config)
+        _status_sms(session, check, candidate, config)
+
+
+def _try_finish(session: Session, check: Check, config: ClientConfig) -> bool:
+    if check.state != "interviewing":
+        return False
+    refs = [ref for ref in _refs(session, check.check_id) if ref.status in ACTIVE or ref.status == "completed"]
+    refs = [ref for ref in refs if ref.status != "declined"]
+    if len(refs) < config.references_required or any(ref.status != "completed" for ref in refs):
+        return False
+    if not _supervisor_ok(config, refs):
+        return False
+    transition(session, check, "reporting", "assembling_report")
+    report = _assemble_report(session, check, config, refs)
+    check.report = report
+    check.source_confidence = report["source_confidence"]
+    check.candidate_signal = report["candidate_signal"]
+    check.overall_recommendation = report["overall_recommendation"]
+    session.add(check)
+    transition(session, check, "completed", "report_ready")
+    enqueue(session, check, config)
+    candidate = _require_candidate(session, check.candidate_id)
+    send_sms(
+        session,
+        check_id=check.check_id,
+        party="candidate",
+        intended_address=candidate.phone,
+        body=(
+            f"{config.references_required} of {config.references_required} references complete. "
+            f"The hiring team has the report. check:{check.check_id}"
+        ),
+    )
+    return True
+
+
+def _assemble_report(session: Session, check: Check, config: ClientConfig, refs: list[Reference]) -> dict:
+    rows = []
+    findings = []
+    redactions = []
+    for ref in refs:
+        assessment = _latest_assessment(session, ref.ref_id)
+        attempt = _latest_attempt(session, ref.ref_id)
+        if assessment is None:
+            continue
+        rows.append(
+            {
+                "ref_id": ref.ref_id,
+                "name": ref.name,
+                "organization": ref.organization,
+                "source_score": assessment.source_score,
+                "source_level": assessment.source_level,
+                "source_reasons": assessment.source_reasons,
+                "candidate_signal": assessment.candidate_signal,
+                "signal_reasons": assessment.signal_reasons,
+                "claimed_title": ref.claimed_title,
+                "claimed_from": ref.claimed_from,
+                "claimed_to": ref.claimed_to,
+                "recalled_title": attempt.recalled_title if attempt else None,
+                "recalled_from": attempt.recalled_from if attempt else None,
+                "recalled_to": attempt.recalled_to if attempt else None,
+                "title_match": _reason_has(assessment.source_reasons, "recalled title matches"),
+                "dates_overlap": _reason_has(assessment.source_reasons, "recalled dates overlap"),
+                "relationship_confirmed": bool(attempt and attempt.relationship_confirmed),
+                "supervisor_confirmed": bool(attempt and attempt.supervisor_confirmed),
+                "email_domain_matches_org": ref.email_domain_matches_org,
+            }
+        )
+        findings.extend(assessment.findings or [])
+        redactions.extend(assessment.redactions or [])
+    source, signal, recommendation = rollup(
+        [row["source_level"] for row in rows],
+        [row["candidate_signal"] for row in rows],
+    )
+    reasons = recommendation_reasons(rows)
+    candidate = _require_candidate(session, check.candidate_id)
+    report = {
+        "narrative": "",
+        "source_confidence": source,
+        "candidate_signal": signal,
+        "overall_recommendation": recommendation,
+        "reasons": reasons,
+        "references": rows,
+        "findings": findings,
+        "redactions": [{"category": item["category"], "t_seconds": item["t_seconds"]} for item in redactions],
+    }
+    report["narrative"] = draft_narrative(candidate, report)
+    return report
+
+
+def _fail_call(session: Session, check: Check, ref: Reference, config: ClientConfig, candidate: Candidate, attempt: CallAttempt) -> None:
+    attempt.status = "failed"
+    attempt.ended_reason = "no_answer"
+    attempt.ended_at = now()
+    session.add(attempt)
+    if ref.call_attempts < config.max_call_attempts:
+        ref.status = "scheduled"
+        when, _ = slot_for_reply("now", effective_zone(candidate, ref), config.call_window, now() + timedelta(minutes=15))
+        ref.scheduled_at = when
+        session.add(ref)
+        if check.state == "interviewing":
+            transition(session, check, "scheduled", "retry_call")
+        return
+    ref.status = "unreachable"
+    session.add(ref)
+    _ensure_coverage(session, check, config, candidate)
+
+
+def _ensure_coverage(session: Session, check: Check, config: ClientConfig, candidate: Candidate) -> None:
+    refs = [ref for ref in _refs(session, check.check_id) if ref.status in ACTIVE]
+    if len(refs) >= config.references_required and _supervisor_ok(config, refs):
+        _refresh_schedule_state(session, check, config)
+        return
+    if check.state == "interviewing":
+        _to_review(session, check, config, "not_enough_references")
+        return
+    if check.collect_attempts < config.max_collect_attempts and check.state in {"contacting_references", "scheduled"}:
+        if check.state == "scheduled":
+            transition(session, check, "contacting_references", "need_replacement")
+        transition(session, check, "awaiting_references", "need_replacement")
+        _send_collect(session, check, candidate, config)
+        return
+    if check.state in {"contacting_references", "scheduled", "awaiting_references"}:
+        _to_review(session, check, config, "not_enough_references")
+
+
+def _status_sms(session: Session, check: Check, candidate: Candidate, config: ClientConfig) -> None:
+    if not normalize_phone(candidate.phone):
+        return
+    done = len([ref for ref in _refs(session, check.check_id) if ref.status == "completed"])
+    send_sms(
+        session,
+        check_id=check.check_id,
+        party="candidate",
+        intended_address=candidate.phone,
+        body=f"{done} of {config.references_required} references complete. check:{check.check_id}",
+    )
+
+
+def _nudge_candidate(session: Session, check: Check, candidate: Candidate, config: ClientConfig, nudge_after: int, moment) -> None:
+    last = _last_outbound(session, check.check_id, "candidate")
+    if last is None or (moment - last.created_at).total_seconds() < nudge_after:
+        return
+    if check.collect_attempts >= config.max_collect_attempts:
+        _to_review(session, check, config, "max_collect_attempts")
+        return
+    _send_collect(session, check, candidate, config)
+
+
+def _nudge_reference(session: Session, check: Check, ref: Reference, config: ClientConfig, nudge_after: int, moment) -> None:
+    last = _last_outbound(session, check.check_id, ref.ref_id)
+    if last is None or (moment - last.created_at).total_seconds() < nudge_after:
+        return
+    if ref.contact_attempts >= config.max_contact_attempts:
+        ref.status = "unreachable"
+        session.add(ref)
+        candidate = session.get(Candidate, check.candidate_id)
+        if candidate:
+            _ensure_coverage(session, check, config, candidate)
+        return
+    ref.contact_attempts += 1
+    session.add(ref)
+    send_sms(
+        session,
+        check_id=check.check_id,
+        party=ref.ref_id,
+        intended_address=ref.phone,
+        body=(
+            f"Following up for {config.display_name}. Reply with a time, or say now if you are free. "
+            f"check:{check.check_id} ref:{ref.ref_id}"
+        ),
+    )
+
+
+def _to_review(session: Session, check: Check, config: ClientConfig, reason: str) -> None:
+    if check.state == "needs_review":
+        check.state_reason = reason
+        session.add(check)
+        return
+    if check.state in {"completed", "failed", "cancelled"}:
+        return
+    transition(session, check, "needs_review", reason)
+    enqueue(session, check, config)
+
+
+def _contact_risk(session: Session, ref: Reference, candidate: Candidate) -> tuple[bool, bool]:
+    phone = normalize_phone(ref.phone)
+    email = normalize_email(ref.email)
+    equals = bool(phone and phone == normalize_phone(candidate.phone)) or bool(
+        email and email == normalize_email(candidate.email)
+    )
+    ring = False
+    for other in session.exec(select(Reference)).all():
+        if other.ref_id == ref.ref_id:
+            continue
+        same_phone = phone and normalize_phone(other.phone) == phone
+        same_email = email and normalize_email(other.email) == email
+        if not same_phone and not same_email:
+            continue
+        other_check = session.get(Check, other.check_id)
+        if other_check and other_check.candidate_id != candidate.candidate_id:
+            ring = True
+    for other in session.exec(select(Candidate)).all():
+        if other.candidate_id == candidate.candidate_id:
+            continue
+        if phone and normalize_phone(other.phone) == phone:
+            ring = True
+        if email and normalize_email(other.email) == email:
+            ring = True
+    return equals, ring
+
+
+def _attach_finding(findings: list[dict], transcript: list[dict], needle: str, claim: str) -> None:
+    if not needle:
+        return
+    for line in transcript:
+        text = line.get("text") or ""
+        if needle.lower() in text.lower() and line.get("speaker") == "reference":
+            findings.append(
+                {
+                    "claim": claim,
+                    "quote": text,
+                    "t_seconds": line.get("t_seconds"),
+                    "sentiment": "neutral",
+                }
+            )
+            return
+
+
+def _flag(check: Check, flag: str) -> None:
+    flags = list(check.flags or [])
     if flag not in flags:
         flags.append(flag)
-        conn.execute("UPDATE checks SET flags = ? WHERE check_id = ?", (json.dumps(flags), check["check_id"]))
-        check["flags"] = flags
+        check.flags = flags
 
 
-def _transition(conn, check: dict, new: State, reason: str | None = None) -> None:
-    check_transition(check["state"], new)
-    conn.execute("UPDATE checks SET state=?, state_reason=?, updated_at=? WHERE check_id=?",
-                 (new.value, reason, now_iso(), check["check_id"]))
-    log_event(conn, check["check_id"], "state_changed", {"from": check["state"], "to": new.value, "reason": reason})
-    check["state"] = new.value
-    check["state_reason"] = reason
+def _format_local(moment, tz_name: str) -> str:
+    from datetime import timezone
+
+    aware = moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+    local = aware.astimezone(zone(tz_name))
+    hour = local.strftime("%I").lstrip("0") or "12"
+    return local.strftime(f"%a %b {local.day}, {hour}:%M %p %Z")
 
 
-def _pick_channel(preferences: list[str], email: str | None, phone: str | None) -> tuple[str, str] | None:
-    for ch in preferences:
-        if ch == "email" and email:
-            return "email", email
-        if ch == "sms" and phone:
-            return "sms", phone
+def _date_desc(value: str | None) -> str:
+    if not value:
+        return "0"
+    return "".join(str(9 - int(ch)) if ch.isdigit() else ch for ch in value)
+
+
+def _reason_has(reasons: list[str], needle: str) -> bool:
+    return any(needle in reason for reason in reasons)
+
+
+def _refs(session: Session, check_id: str) -> list[Reference]:
+    return list(session.exec(select(Reference).where(Reference.check_id == check_id)).all())
+
+
+def _latest_assessment(session: Session, ref_id: str) -> ReferenceAssessment | None:
+    rows = session.exec(select(ReferenceAssessment).where(ReferenceAssessment.ref_id == ref_id)).all()
+    if not rows:
+        return None
+    return sorted(rows, key=lambda row: row.id or 0)[-1]
+
+
+def _latest_attempt(session: Session, ref_id: str) -> CallAttempt | None:
+    rows = session.exec(select(CallAttempt).where(CallAttempt.ref_id == ref_id)).all()
+    if not rows:
+        return None
+    return sorted(rows, key=lambda row: row.id or 0)[-1]
+
+
+def _open_attempt(session: Session, ref_id: str) -> CallAttempt | None:
+    rows = session.exec(
+        select(CallAttempt).where(CallAttempt.ref_id == ref_id, CallAttempt.status == "in_progress")
+    ).all()
+    return rows[-1] if rows else None
+
+
+def _attempt_from_vapi(session: Session, parsed: dict) -> CallAttempt | None:
+    if parsed.get("attempt_id"):
+        return session.get(CallAttempt, parsed["attempt_id"])
+    if parsed.get("vapi_call_id"):
+        rows = session.exec(select(CallAttempt).where(CallAttempt.vapi_call_id == parsed["vapi_call_id"])).all()
+        return rows[-1] if rows else None
     return None
 
 
-def _send(conn, check_id: str, party: str, channel: str, intended: str, body: str, subject: str) -> None:
-    result = channels.send(channel, intended, body, subject=subject)
-    conn.execute(
-        """INSERT INTO messages (message_id, check_id, party, direction, channel, address, intended_address,
-                                 body, created_at) VALUES (?,?,?,?,?,?,?,?,?)""",
-        (new_id("MSG"), check_id, party, "outbound", channel, result.get("address"), intended, body, now_iso()),
-    )
-    log_event(conn, check_id, "message_sent", {"party": party, "channel": channel, "provider": result.get("provider")})
+def _last_outbound(session: Session, check_id: str, party: str):
+    from app.models import Message
+
+    rows = session.exec(
+        select(Message).where(Message.check_id == check_id, Message.party == party, Message.direction == "outbound")
+    ).all()
+    if not rows:
+        return None
+    return sorted(rows, key=lambda row: row.created_at)[-1]
 
 
-def _record_inbound(conn, check_id: str, party: str, body: str, channel: str = "simulated") -> None:
-    conn.execute(
-        """INSERT INTO messages (message_id, check_id, party, direction, channel, address, intended_address,
-                                 body, created_at) VALUES (?,?,?,?,?,?,?,?,?)""",
-        (new_id("MSG"), check_id, party, "inbound", channel, None, None, body, now_iso()),
-    )
+def _require_check(session: Session, check_id: str) -> Check:
+    check = session.get(Check, check_id)
+    if check is None:
+        raise LookupError(check_id)
+    return check
 
 
-def _detect_time_zone(text: str) -> str | None:
-    for token in re.findall(r"[A-Za-z]+", text.lower()):
-        if token in TZ_WORDS:
-            return TZ_WORDS[token]
-    return None
+def _require_candidate(session: Session, candidate_id: str) -> Candidate:
+    candidate = session.get(Candidate, candidate_id)
+    if candidate is None:
+        raise LookupError(candidate_id)
+    return candidate
 
 
-# ---------------------------------------------------------------- step 0: start
-
-def start_check(candidate_id: str, client_id: str) -> dict:
-    client = get_client(client_id)
-    with connect() as conn:
-        cand = _get(conn, "candidates", "candidate_id", candidate_id)
-        if not cand:
-            raise EligibilityError(f"No candidate with id {candidate_id}")
-        if cand["hiring_stage"] not in client.eligible_stages:
-            raise EligibilityError(
-                f"{candidate_id} is in stage '{cand['hiring_stage']}'. {client.name} only runs reference checks "
-                f"for stages {client.eligible_stages}.")
-        active = conn.execute(
-            "SELECT check_id FROM checks WHERE candidate_id=? AND client_id=? AND state NOT IN (?,?,?)",
-            (candidate_id, client_id, *[s.value for s in TERMINAL])).fetchone()
-        if active:
-            raise EligibilityError(f"{candidate_id} already has an active check {active['check_id']}")
-        picked = _pick_channel(client.candidate_channels, cand["email"], cand["phone"])
-        if not picked:
-            raise EligibilityError(f"{candidate_id} has no contact method allowed by {client.name}")
-
-        check = {"check_id": new_id("CHK"), "candidate_id": candidate_id, "client_id": client_id,
-                 "state": State.AWAITING_REFERENCES.value, "flags": []}
-        conn.execute(
-            """INSERT INTO checks (check_id, candidate_id, client_id, state, flags, created_at, updated_at)
-               VALUES (?,?,?,?,?,?,?)""",
-            (check["check_id"], candidate_id, client_id, check["state"], "[]", now_iso(), now_iso()))
-        log_event(conn, check["check_id"], "check_started", {"client": client_id, "channel": picked[0]})
-
-        for issue in cand["import_issues"]:
-            if issue in ("missing_time_zone", "duplicate_name", "missing_email", "missing_phone"):
-                _add_flag(conn, check, f"candidate_{issue}")
-
-        body = _candidate_request_text(cand, client, ask_time_zone=not cand["time_zone"])
-        _send(conn, check["check_id"], "candidate", picked[0], picked[1], body,
-              subject=f"References needed for your {cand['role']} offer")
-        ats.queue_event(conn, client, check, cand, "check_started", {"note": "Requested references from candidate"})
-    ats.deliver_pending()
-    return get_check(check["check_id"])
-
-
-def _candidate_request_text(cand: dict, client: ClientConfig, ask_time_zone: bool) -> str:
-    rules = []
-    if client.require_supervisor:
-        rules.append("at least one must have directly supervised you")
-    if client.max_years_since_worked_together:
-        rules.append(f"each should have worked with you in the last {client.max_years_since_worked_together} years")
-    ask = f"{client.references_required} professional references"
-    if rules:
-        ask += f" ({'; '.join(rules)})"
-    lines = [
-        f"Hi {cand['first_name']}, congratulations on being selected for the {cand['role']} role with {client.name}!",
-        "",
-        f"To finish your reference check, please reply with {ask}.",
-        "For each reference, include: full name, phone number, email, their job title / relationship to you, "
-        "the organization, and the years you worked together.",
-    ]
-    if ask_time_zone:
-        lines += ["", "Also, which time zone are you in? We want to schedule everything at a reasonable hour."]
-    lines += ["", "Just reply to this message. Thank you!"]
-    return "\n".join(lines)
-
-
-# ---------------------------------------------------------------- step 1: collect references
-
-def validate_references(refs: list[dict], client: ClientConfig, cand: dict) -> tuple[list[dict], list[str], list[str]]:
-    """Returns (usable refs, problems to ask the candidate about, flags for the hiring team)."""
-    this_year = datetime.now().year
-    usable, problems, flags = [], [], []
-    seen_contacts = set()
-    needs_email = client.reference_channels == ["email"]
-    cand_phone = re.sub(r"\D", "", cand["phone"] or "")[-10:]
-
-    for ref in refs:
-        label = ref.get("name") or "one of your references"
-        missing = []
-        if not ref.get("name"):
-            missing.append("full name")
-        if not ref.get("phone"):
-            missing.append("phone number")  # every reference gets a call, so phone is always required
-        if needs_email and not ref.get("email"):
-            missing.append("email")
-        if not ref.get("relationship"):
-            missing.append("job title / relationship to you")
-        if client.max_years_since_worked_together and not ref.get("worked_to"):
-            missing.append("years you worked together")
-        if missing:
-            problems.append(f"For {label}: please add {', '.join(missing)}.")
-            continue
-
-        ref_phone = re.sub(r"\D", "", ref["phone"])[-10:]
-        if cand_phone and ref_phone == cand_phone:
-            flags.append(f"reference_phone_matches_candidate:{label}")
-            problems.append(f"The phone number for {label} is the same as yours. Please give their own number.")
-            continue
-        if cand.get("email") and ref.get("email") == cand["email"]:
-            flags.append(f"reference_email_matches_candidate:{label}")
-            problems.append(f"The email for {label} is the same as yours. Please give their own email.")
-            continue
-        key = ref_phone or ref.get("email")
-        if key in seen_contacts:
-            problems.append(f"{label} has the same contact details as another reference. Please give a different person.")
-            continue
-        seen_contacts.add(key)
-
-        limit = client.max_years_since_worked_together
-        if limit and ref.get("worked_to") and this_year - ref["worked_to"] > limit:
-            problems.append(f"{label} last worked with you in {ref['worked_to']}. {client.name} needs references "
-                            f"from the last {limit} years.")
-            continue
-        usable.append(ref)
-
-    shortfall = client.references_required - len(usable)
-    if shortfall > 0 and not problems:
-        problems.append(f"We need {client.references_required} references and have {len(usable)}. "
-                        f"Please send {shortfall} more.")
-    elif shortfall > 0:
-        problems.append(f"In total we need {client.references_required} complete references.")
-    if client.require_supervisor and not any(r.get("is_supervisor") for r in usable):
-        problems.append("At least one reference needs to be someone who directly supervised you "
-                        "(for example a manager or charge nurse).")
-    return usable, problems, flags
-
-
-def _merge_into_existing(conn, check_id: str, parsed: list[dict]) -> None:
-    existing = _refs(conn, check_id)
-    for p in parsed:
-        target = None
-        if p.get("name"):
-            target = next((e for e in existing if e["name"] and e["name"].lower() == p["name"].lower()), None)
-        if target is None and not p.get("name"):
-            incomplete = [e for e in existing if not (e["phone"] and e["relationship"])]
-            if len(incomplete) == 1:
-                target = incomplete[0]
-        if target:
-            updates = {k: v for k, v in p.items() if v not in (None, False) and not target.get(k)}
-            if p.get("is_supervisor"):
-                updates["is_supervisor"] = 1
-            if updates:
-                sets = ", ".join(f"{k}=?" for k in updates)
-                conn.execute(f"UPDATE refs SET {sets} WHERE ref_id=?", (*updates.values(), target["ref_id"]))
-        else:
-            conn.execute(
-                """INSERT INTO refs (ref_id, check_id, name, phone, email, relationship, is_supervisor,
-                                     organization, worked_from, worked_to) VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                (new_id("REF"), check_id, p["name"], p["phone"], p["email"], p["relationship"],
-                 int(p["is_supervisor"]), p["organization"], p["worked_from"], p["worked_to"]))
-
-
-def handle_candidate_reply(check_id: str, body: str, channel: str = "simulated") -> dict:
-    with connect() as conn:
-        check = _get(conn, "checks", "check_id", check_id)
-        if not check:
-            raise KeyError(check_id)
-        if check["state"] != State.AWAITING_REFERENCES.value:
-            _record_inbound(conn, check_id, "candidate", body, channel)
-            log_event(conn, check_id, "inbound_ignored", {"reason": f"check is {check['state']}"})
-            return get_check(check_id)
-
-        client = get_client(check["client_id"])
-        cand = _get(conn, "candidates", "candidate_id", check["candidate_id"])
-        _record_inbound(conn, check_id, "candidate", body, channel)
-
-        if not cand["time_zone"]:
-            tz = _detect_time_zone(body)
-            if tz:
-                conn.execute("UPDATE candidates SET time_zone=? WHERE candidate_id=?", (tz, cand["candidate_id"]))
-                cand["time_zone"] = tz
-                log_event(conn, check_id, "time_zone_learned", {"time_zone": tz})
-
-        parsed = parse_references(body)
-        log_event(conn, check_id, "references_parsed", {"count": len(parsed)})
-        _merge_into_existing(conn, check_id, parsed)
-
-        usable, problems, flags = validate_references(_refs(conn, check_id), client, cand)
-        for f in flags:
-            _add_flag(conn, check, f)
-
-        complete = len(usable) >= client.references_required and (
-            not client.require_supervisor or any(r.get("is_supervisor") for r in usable))
-        if complete:
-            # Extra, unusable references don't block the check; they're just not contacted.
-            usable_ids = {r["ref_id"] for r in usable}
-            for r in _refs(conn, check_id):
-                if r["ref_id"] not in usable_ids:
-                    conn.execute("UPDATE refs SET status='not_used' WHERE ref_id=?", (r["ref_id"],))
-            _transition(conn, check, State.CONTACTING_REFERENCES, f"{len(usable)} usable references")
-            ats.queue_event(conn, client, check, cand, "references_collected",
-                            {"note": f"{len(usable)} references received"})
-            for ref in usable:
-                _contact_reference(conn, check, client, cand, ref)
-        else:
-            attempts = (check["collect_attempts"] or 0) + 1
-            conn.execute("UPDATE checks SET collect_attempts=? WHERE check_id=?", (attempts, check_id))
-            if attempts >= client.max_collect_attempts:
-                _transition(conn, check, State.NEEDS_REVIEW,
-                            f"References still incomplete after {attempts} replies: " + " ".join(problems))
-            else:
-                picked = _pick_channel(client.candidate_channels, cand["email"], cand["phone"])
-                msg = ("Thanks! We're almost there. A few things are missing:\n- " + "\n- ".join(problems)
-                       + "\n\nJust reply with the missing details.")
-                _send(conn, check_id, "candidate", picked[0], picked[1], msg, subject="A few reference details missing")
-    ats.deliver_pending()
-    return get_check(check_id)
-
-
-# ---------------------------------------------------------------- step 2 (start): reach out to references
-
-def propose_slots(client: ClientConfig, tz_name: str, now: datetime | None = None, count: int = 3) -> list[datetime]:
-    """Next few call slots inside the client's call window, in the reference's local time."""
-    tz = ZoneInfo(tz_name)
-    local = (now or datetime.now(timezone.utc)).astimezone(tz)
-    day = local.date() + timedelta(days=1)
-    slots = []
-    preferred_hours = [client.call_window.start_hour + 1, client.call_window.start_hour + 4,
-                       client.call_window.end_hour - 2]
-    while len(slots) < count:
-        if not (client.call_window.weekdays_only and day.weekday() >= 5):
-            hour = preferred_hours[len(slots) % len(preferred_hours)]
-            slots.append(datetime(day.year, day.month, day.day, hour, 0, tzinfo=tz))
-        day += timedelta(days=1)
-    return slots
-
-
-def _contact_reference(conn, check: dict, client: ClientConfig, cand: dict, ref: dict) -> None:
-    picked = _pick_channel(client.reference_channels, ref.get("email"), ref.get("phone"))
-    if not picked:
-        _add_flag(conn, check, f"reference_unreachable:{ref['ref_id']}")
-        conn.execute("UPDATE refs SET status='failed' WHERE ref_id=?", (ref["ref_id"],))
-        return
-    # Reference time zone is unknown at this point; use the candidate's as the best guess and ask to confirm.
-    tz_name = ref.get("time_zone") or cand.get("time_zone") or "America/New_York"
-    slots = propose_slots(client, tz_name)
-    options = "\n".join(f"  {i + 1}) {s.strftime('%a %b %d, %I:%M %p %Z')}" for i, s in enumerate(slots))
-    disclosure = (" The call is with an automated assistant and will be recorded so the hiring team gets an "
-                  "accurate summary." if client.disclose_ai_and_recording else "")
-    body = (
-        f"Hi {ref['name'].split()[0]}, {cand['first_name']} {cand['last_name']} listed you as a professional reference "
-        f"for a {cand['role']} role with {client.name}. Would you have about 10 minutes for a short phone call?"
-        f"{disclosure}\n\nReply with 1, 2 or 3, or suggest another time:\n{options}\n\n"
-        f"If you don't know {cand['first_name']} or would prefer not to give a reference, just reply STOP."
-    )
-    _send(conn, check["check_id"], ref["ref_id"], picked[0], picked[1], body,
-          subject=f"Reference request for {cand['first_name']} {cand['last_name']}")
-    conn.execute("UPDATE refs SET status='contacted', contact_attempts=contact_attempts+1, time_zone=? WHERE ref_id=?",
-                 (tz_name, ref["ref_id"]))
-
-
-# ---------------------------------------------------------------- cancel / candidate status changes
-
-def cancel_check(check_id: str, reason: str) -> dict:
-    with connect() as conn:
-        check = _get(conn, "checks", "check_id", check_id)
-        if not check:
-            raise KeyError(check_id)
-        if State(check["state"]) in TERMINAL:
-            return get_check(check_id)
-        _transition(conn, check, State.CANCELLED, reason)
-        client = get_client(check["client_id"])
-        cand = _get(conn, "candidates", "candidate_id", check["candidate_id"])
-        ats.queue_event(conn, client, check, cand, "check_cancelled", {"note": reason})
-    ats.deliver_pending()
-    return get_check(check_id)
-
-
-def update_candidate_stage(candidate_id: str, new_stage: str) -> list[str]:
-    """Called when the ATS tells us a candidate's stage changed (e.g. withdrew mid-check)."""
-    with connect() as conn:
-        conn.execute("UPDATE candidates SET hiring_stage=? WHERE candidate_id=?", (new_stage, candidate_id))
-        active = [r["check_id"] for r in conn.execute(
-            "SELECT check_id FROM checks WHERE candidate_id=? AND state NOT IN (?,?,?)",
-            (candidate_id, *[s.value for s in TERMINAL])).fetchall()]
-    cancelled = []
-    if new_stage in ("Withdrawn", "Rejected"):
-        for cid in active:
-            cancel_check(cid, f"Candidate stage changed to {new_stage}")
-            cancelled.append(cid)
-    return cancelled
-
-
-# ---------------------------------------------------------------- read model
-
-def get_check(check_id: str) -> dict:
-    with connect() as conn:
-        check = _get(conn, "checks", "check_id", check_id)
-        if not check:
-            raise KeyError(check_id)
-        check["candidate"] = _get(conn, "candidates", "candidate_id", check["candidate_id"])
-        check["references"] = _refs(conn, check_id)
-        check["messages"] = [row_to_dict(r) for r in conn.execute(
-            "SELECT * FROM messages WHERE check_id=? ORDER BY created_at, rowid", (check_id,)).fetchall()]
-        check["events"] = [row_to_dict(r) for r in conn.execute(
-            "SELECT * FROM events WHERE check_id=? ORDER BY event_id", (check_id,)).fetchall()]
-        return check
+def _require_ref(session: Session, ref_id: str) -> Reference:
+    ref = session.get(Reference, ref_id)
+    if ref is None:
+        raise LookupError(ref_id)
+    return ref

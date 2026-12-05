@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Clients · Centh{% endblock %}
+{% block body %}
+  <p class="text-xs uppercase tracking-[0.16em] text-tide mb-2">Configuration</p>
+  <h1 class="font-serif text-4xl tracking-tight">Two clients, no code branch</h1>
+  <p class="mt-3 max-w-2xl text-mute">A new client is a YAML file in <span class="text-ink">clients/</span>. The workflow reads references required, the supervisor rule, recency, questions, the call window, and the ATS payload type. It never checks the client name.</p>
+
+  <div class="grid lg:grid-cols-2 gap-4 mt-8">
+    {% for client in clients %}
+      <article class="bg-card border border-rule p-5">
+        <h2 class="font-serif text-2xl">{{ client.display_name }}</h2>
+        <p class="text-sm text-mute mt-1">{{ client.client_id }}.yaml</p>
+        <dl class="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+          <div><dt class="text-mute">References</dt><dd>{{ client.references_required }}</dd></div>
+          <div><dt class="text-mute">Supervisor</dt><dd>{{ "Required" if client.require_supervisor else "Not required" }}</dd></div>
+          <div><dt class="text-mute">Recency</dt><dd>{{ client.max_years_since_worked_together ~ " years" if client.max_years_since_worked_together else "No limit" }}</dd></div>
+          <div><dt class="text-mute">ATS</dt><dd>{{ client.ats.type }}</dd></div>
+          <div><dt class="text-mute">Call window</dt><dd>{{ client.call_window.start_hour }}:00–{{ client.call_window.end_hour }}:00{% if client.call_window.weekdays_only %}, weekdays{% endif %}</dd></div>
+          <div><dt class="text-mute">Eligible stage</dt><dd>{{ client.eligible_stages | join(", ") }}</dd></div>
+        </dl>
+        <h3 class="mt-5 text-sm font-medium">Questions, after blind recall</h3>
+        <ol class="mt-2 list-decimal pl-5 text-sm space-y-1">
+          {% for question in client.questions %}
+            <li>{{ question.text }}</li>
+          {% endfor %}
+        </ol>
+      </article>
+    {% endfor %}
+  </div>
+{% endblock %}

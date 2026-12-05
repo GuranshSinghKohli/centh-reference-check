@@ -1,79 +1,98 @@
-"""Small outbound ATS/VMS integration.
+"""Outbox delivery. Payload shape follows ats.type from the client file."""
 
-Design: every event that the client's config wants (ats.send_on) is written to an outbox table
-first, then delivered. If the ATS is down, nothing is lost; deliver_pending() retries later.
-Each ATS type gets its own payload mapper, so a new client's system = one new mapper.
-"""
-import json
+from __future__ import annotations
 
 import httpx
+from sqlmodel import Session, select
 
-from .client_config import ClientConfig
-from .db import connect, now_iso
-
-
-def _bullhorn_payload(event: str, check: dict, candidate: dict, data: dict) -> dict:
-    status_map = {
-        "check_started": "Reference Check - In Progress",
-        "references_collected": "Reference Check - References Received",
-        "check_completed": "Reference Check - Complete",
-        "check_failed": "Reference Check - Unable to Complete",
-        "check_cancelled": "Reference Check - Cancelled",
-    }
-    return {
-        "entity": "Placement",
-        "candidateId": candidate["candidate_id"],
-        "externalCheckId": check["check_id"],
-        "status": status_map.get(event, event),
-        "note": data.get("note"),
-        "customText1": data.get("confidence"),
-        "updatedAt": now_iso(),
-    }
+from app.client_config import ClientConfig
+from app.models import AtsOutbox, Candidate, Check
+from app.states import record_event
 
 
-def _vms_payload(event: str, check: dict, candidate: dict, data: dict) -> dict:
-    return {
-        "worker": {"external_id": candidate["candidate_id"],
-                   "name": f"{candidate['first_name']} {candidate['last_name']}"},
-        "requirement": "REFERENCE_CHECK",
-        "result": {"check_completed": "CLEARED" if data.get("confidence") == "high" else "REVIEW",
-                   "check_failed": "INCOMPLETE",
-                   "check_cancelled": "CANCELLED"}.get(event, "PENDING"),
-        "confidence": data.get("confidence"),
-        "summary": data.get("note"),
-        "vendor_reference": check["check_id"],
-        "timestamp": now_iso(),
-    }
+def build_payload(config: ClientConfig, check: Check, candidate: Candidate) -> dict:
+    report = check.report or {}
+    narrative = (report.get("narrative") or check.state_reason or "")[:1000]
+    if config.ats.type == "bullhorn":
+        status = (
+            "Reference Check Complete"
+            if check.state == "completed"
+            else "Reference Check Needs Review"
+        )
+        return {
+            "entity": "Candidate",
+            "id": candidate.candidate_id,
+            "status": status,
+            "customText1": check.overall_recommendation,
+            "customText2": check.source_confidence,
+            "customText3": check.candidate_signal,
+            "comments": narrative,
+            "checkId": check.check_id,
+            "event": check.state,
+        }
+    if config.ats.type == "vms":
+        references = report.get("references") or []
+        return {
+            "vendor": "centh",
+            "workerId": candidate.candidate_id,
+            "assignmentStatus": (
+                "references_complete" if check.state == "completed" else "references_needs_review"
+            ),
+            "compliance": {
+                "referenceCheck": {
+                    "recommendation": check.overall_recommendation,
+                    "sourceConfidence": check.source_confidence,
+                    "candidateSignal": check.candidate_signal,
+                    "supervisorConfirmed": any(row.get("supervisor_confirmed") for row in references),
+                    "checkId": check.check_id,
+                }
+            },
+            "comments": narrative,
+            "event": check.state,
+        }
+    raise ValueError(f"Unsupported ATS type {config.ats.type}")
 
 
-MAPPERS = {"bullhorn_mock": _bullhorn_payload, "vms_mock": _vms_payload}
-
-
-def queue_event(conn, client: ClientConfig, check: dict, candidate: dict, event: str, data: dict | None = None):
-    if event not in client.ats.send_on:
-        return
-    payload = MAPPERS[client.ats.type](event, check, candidate, data or {})
-    conn.execute(
-        "INSERT INTO ats_outbox (check_id, client_id, event, payload, created_at) VALUES (?,?,?,?,?)",
-        (check["check_id"], client.client_id, event,
-         json.dumps({"ats_type": client.ats.type, "endpoint": client.ats.endpoint, "body": payload}), now_iso()),
+def enqueue(session: Session, check: Check, config: ClientConfig) -> AtsOutbox | None:
+    if check.state not in config.ats.send_on:
+        return None
+    candidate = session.get(Candidate, check.candidate_id)
+    if candidate is None:
+        return None
+    row = AtsOutbox(
+        check_id=check.check_id,
+        client_id=check.client_id,
+        event=check.state,
+        payload=build_payload(config, check, candidate),
+        delivered=False,
+        attempts=0,
     )
+    session.add(row)
+    session.flush()
+    deliver(session, row, config.ats.endpoint)
+    record_event(session, check.check_id, "ats_enqueued", {"event": check.state, "delivered": row.delivered})
+    return row
 
 
-def deliver_pending() -> dict:
-    sent, failed = 0, 0
-    with connect() as conn:
-        rows = conn.execute("SELECT * FROM ats_outbox WHERE delivered = 0 ORDER BY id").fetchall()
-        for row in rows:
-            item = json.loads(row["payload"])
-            try:
-                r = httpx.post(item["endpoint"], json={"ats_type": item["ats_type"], "event": row["event"],
-                                                       "body": item["body"]}, timeout=5)
-                r.raise_for_status()
-                conn.execute("UPDATE ats_outbox SET delivered=1, attempts=attempts+1 WHERE id=?", (row["id"],))
-                sent += 1
-            except Exception as exc:
-                conn.execute("UPDATE ats_outbox SET attempts=attempts+1, last_error=? WHERE id=?",
-                             (str(exc)[:300], row["id"]))
-                failed += 1
-    return {"sent": sent, "failed": failed}
+def deliver(session: Session, row: AtsOutbox, endpoint: str) -> None:
+    try:
+        response = httpx.post(endpoint, json=row.payload, timeout=5)
+        response.raise_for_status()
+    except Exception as exc:
+        row.delivered = False
+        row.attempts += 1
+        row.last_error = str(exc)[:300]
+    else:
+        row.delivered = True
+        row.attempts += 1
+        row.last_error = None
+        record_event(session, row.check_id, "ats_delivered", {"id": row.id, "event": row.event})
+    session.add(row)
+
+
+def retry_pending(session: Session, endpoint_for) -> None:
+    rows = session.exec(select(AtsOutbox).where(AtsOutbox.delivered == False)).all()  # noqa: E712
+    for row in rows:
+        if row.attempts >= 5:
+            continue
+        deliver(session, row, endpoint_for(row.client_id))

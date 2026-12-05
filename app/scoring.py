@@ -1,0 +1,130 @@
+"""Two-axis confidence. Code computes the numbers. The model does not."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from app.normalize import dates_overlap, titles_match
+
+SIGNAL_RANK = {"positive": 2, "mixed": 1, "concerning": 0}
+LEVEL_RANK = {"high": 2, "medium": 1, "low": 0}
+
+
+@dataclass
+class SourceScore:
+    score: int
+    level: str
+    reasons: list[str] = field(default_factory=list)
+    dates_overlap: bool | None = None
+    title_match: bool | None = None
+
+
+def level_for(score: int, high_min: int = 70, medium_min: int = 40) -> str:
+    bounded = max(0, min(100, score))
+    if bounded >= high_min:
+        return "high"
+    if bounded >= medium_min:
+        return "medium"
+    return "low"
+
+
+def score_source(
+    *,
+    relationship_confirmed: bool,
+    claimed_from: str | None,
+    claimed_to: str | None,
+    recalled_from: str | None,
+    recalled_to: str | None,
+    claimed_title: str | None,
+    recalled_title: str | None,
+    supervisor_confirmed: bool,
+    email_domain_matches_org: bool | None,
+    concrete_examples: int,
+    equals_candidate_contact: bool,
+    reference_ring: bool,
+    high_min: int = 70,
+    medium_min: int = 40,
+) -> SourceScore:
+    score = 0
+    reasons: list[str] = []
+    overlap = dates_overlap(claimed_from, claimed_to, recalled_from, recalled_to)
+    title = titles_match(claimed_title, recalled_title)
+
+    if relationship_confirmed:
+        score += 20
+        reasons.append("+20 relationship confirmed on the call")
+    if overlap is True:
+        score += 20
+        reasons.append("+20 recalled dates overlap the candidate's claim")
+    elif overlap is False:
+        reasons.append("recalled dates do not overlap the candidate's claim")
+    if title is True:
+        score += 15
+        reasons.append("+15 recalled title matches the candidate's claim")
+    elif title is False:
+        reasons.append("recalled title does not match the candidate's claim")
+    if supervisor_confirmed:
+        score += 15
+        reasons.append("+15 supervisor confirmed on the call")
+    if email_domain_matches_org is True:
+        score += 15
+        reasons.append("+15 work email domain matches the organization")
+    if concrete_examples >= 2:
+        score += 15
+        reasons.append("+15 at least two concrete examples")
+    if overlap is None or title is None:
+        score -= 20
+        reasons.append("-20 could not recall dates or title")
+    if equals_candidate_contact:
+        score -= 40
+        reasons.append("-40 reference contact matches the candidate")
+    if reference_ring:
+        score -= 30
+        reasons.append("-30 reference contact is used across candidates")
+
+    bounded = max(0, min(100, score))
+    return SourceScore(
+        score=bounded,
+        level=level_for(bounded, high_min, medium_min),
+        reasons=reasons,
+        dates_overlap=overlap,
+        title_match=title,
+    )
+
+
+def score_signal(
+    *,
+    red_flags: list[str] | None,
+    would_rehire: str | None,
+    mostly_generic: bool,
+) -> tuple[str, list[str]]:
+    flags = set(red_flags or [])
+    concerning = flags & {"patient_safety", "termination", "reliability"}
+    reasons: list[str] = []
+    if concerning or would_rehire == "no":
+        if "patient_safety" in concerning:
+            reasons.append("patient-safety concern")
+        if "termination" in concerning:
+            reasons.append("termination")
+        if "reliability" in concerning:
+            reasons.append("reliability concern")
+        if would_rehire == "no":
+            reasons.append("would not rehire")
+        return "concerning", reasons
+    if would_rehire == "hesitant" or mostly_generic:
+        if would_rehire == "hesitant":
+            reasons.append("hesitant on rehire")
+        if mostly_generic:
+            reasons.append("answers stayed generic")
+        return "mixed", reasons
+    reasons.append("no red flag, and they would rehire")
+    return "positive", reasons
+
+
+def rollup(levels: list[str], signals: list[str]) -> tuple[str, str, str]:
+    if not levels or not signals:
+        raise ValueError("rollup needs at least one reference")
+    source = min(levels, key=lambda item: LEVEL_RANK[item])
+    signal = min(signals, key=lambda item: SIGNAL_RANK[item])
+    recommendation = "review" if "low" in levels or "concerning" in signals else "clear"
+    return source, signal, recommendation
