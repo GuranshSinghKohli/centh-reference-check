@@ -13,6 +13,7 @@ reference_channels:
 max_collect_attempts: 3
 max_contact_attempts: 3
 max_call_attempts: 2
+retry_delay_minutes: 15
 call_window:
   start_hour: 9
   end_hour: 17

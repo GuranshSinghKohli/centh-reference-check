@@ -251,3 +251,76 @@ def test_plain_organization_names_are_left_alone():
     names = ["Riverside Medical Group - North", "Mercy General, Chicago", "Department of Veterans Affairs"]
     resolved = _resolve_organizations([ExtractedReference(name="A", phone="", organization=name) for name in names])
     assert [(r.organization, r.unit) for r in resolved] == [(name, None) for name in names]
+
+
+# ---- 5. Retry delay ----
+
+from datetime import timedelta  # noqa: E402
+
+from app.models import Candidate  # noqa: E402
+
+MIDDAY_EVERYWHERE = "2026-12-09T19:00:00+00:00"
+
+
+def _retry_after_no_answer(session, config):
+    from app.clock import now
+    from app.workflow import _fail_call
+
+    ref = _scheduled_ref(session)
+    check = session.get(Check, ref.check_id)
+    candidate = session.exec(select(Candidate).where(Candidate.candidate_id == check.candidate_id)).one()
+    attempt = CallAttempt(ref_id=ref.ref_id)
+    session.add(attempt)
+    ref.call_attempts = 1
+    _fail_call(session, check, ref, config, candidate, attempt)
+    return ref.scheduled_at - now()
+
+
+@pytest.mark.parametrize(
+    "client_value, env_seconds, expected",
+    [
+        (None, None, timedelta(minutes=15)),
+        (3, None, timedelta(minutes=3)),
+        (3, "30", timedelta(seconds=30)),
+        (None, "45", timedelta(seconds=45)),
+    ],
+    ids=["default", "per-client", "env-overrides-client", "env-overrides-default"],
+)
+def test_no_answer_retry_delay_is_configurable(monkeypatch, client_value, env_seconds, expected):
+    monkeypatch.setenv("REFCHECK_NOW", MIDDAY_EVERYWHERE)
+    if env_seconds is None:
+        monkeypatch.delenv("RETRY_DELAY_SECONDS", raising=False)
+    else:
+        monkeypatch.setenv("RETRY_DELAY_SECONDS", env_seconds)
+    config = load_client("sunrise_staffing")
+    assert config.retry_delay_minutes == 15
+    if client_value is not None:
+        config = config.model_copy(update={"retry_delay_minutes": client_value})
+    with get_session() as session:
+        assert _retry_after_no_answer(session, config) == expected
+
+
+def test_retry_outside_the_call_window_waits_for_the_window(monkeypatch):
+    from app.scheduling import within_window
+
+    monkeypatch.setenv("REFCHECK_NOW", "2026-12-09T21:58:00+00:00")
+    monkeypatch.setenv("RETRY_DELAY_SECONDS", "600")
+    config = load_client("sunrise_staffing")
+    with get_session() as session:
+        delay = _retry_after_no_answer(session, config)
+        ref = session.exec(select(Reference).where(Reference.name == "Dana Cole")).one()
+        check = session.get(Check, ref.check_id)
+        candidate = session.exec(select(Candidate).where(Candidate.candidate_id == check.candidate_id)).one()
+        from app.workflow import effective_zone
+
+        assert within_window(ref.scheduled_at, effective_zone(candidate, ref), config.call_window)
+        assert delay >= timedelta(seconds=600)
+
+
+def test_retry_delay_seconds_must_be_a_positive_number(monkeypatch):
+    from app.workflow import retry_delay
+
+    config = load_client("sunrise_staffing")
+    for bad in ["", "abc", "0", "-5"]:
+        monkeypatch.setenv("RETRY_DELAY_SECONDS", bad)
+        assert retry_delay(config) == timedelta(minutes=15)

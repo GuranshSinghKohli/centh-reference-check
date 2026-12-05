@@ -32,7 +32,7 @@ from app.normalize import (
 )
 from app.report import draft_narrative, keep_findings, quote_in_transcript, recommendation_reasons
 from app.samples import sample_reply
-from app.scheduling import slot_for_reply, within_window, zone
+from app.scheduling import next_window_open, slot_for_reply, within_window, zone
 from app.scoring import rollup, score_signal, score_source
 from app.states import TERMINAL, open_check, record_event, transition
 from app.voice.simulate import build as build_simulation
@@ -1070,6 +1070,18 @@ def _assemble_report(session: Session, check: Check, config: ClientConfig, refs:
     return report
 
 
+def retry_delay(config: ClientConfig) -> timedelta:
+    """RETRY_DELAY_SECONDS (for demos) overrides the client's retry_delay_minutes."""
+    raw = os.getenv("RETRY_DELAY_SECONDS", "").strip()
+    try:
+        seconds = float(raw)
+    except ValueError:
+        seconds = 0
+    if seconds > 0:
+        return timedelta(seconds=seconds)
+    return timedelta(minutes=config.retry_delay_minutes)
+
+
 def _fail_call(session: Session, check: Check, ref: Reference, config: ClientConfig, candidate: Candidate, attempt: CallAttempt, reason: str = "no_answer") -> None:
     attempt.status = "failed"
     attempt.ended_reason = reason
@@ -1077,7 +1089,10 @@ def _fail_call(session: Session, check: Check, ref: Reference, config: ClientCon
     session.add(attempt)
     if ref.call_attempts < config.max_call_attempts:
         ref.status = "scheduled"
-        when, _ = slot_for_reply("now", effective_zone(candidate, ref), config.call_window, now() + timedelta(minutes=15))
+        tz_name = effective_zone(candidate, ref)
+        when = now() + retry_delay(config)
+        if not within_window(when, tz_name, config.call_window):
+            when = next_window_open(when, tz_name, config.call_window)
         ref.scheduled_at = when
         session.add(ref)
         if check.state == "interviewing":

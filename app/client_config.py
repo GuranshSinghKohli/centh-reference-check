@@ -66,6 +66,7 @@ class ClientConfig(BaseModel):
     max_collect_attempts: int = Field(ge=1, le=10)
     max_contact_attempts: int = Field(ge=1, le=10)
     max_call_attempts: int = Field(ge=1, le=10)
+    retry_delay_minutes: int = Field(default=15, ge=1, le=24 * 60)
     call_window: CallWindow
     disclose_ai_and_recording: bool = True
     questions: list[Question]
