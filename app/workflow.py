@@ -519,13 +519,19 @@ def _save_time_zone(session: Session, check: Check, candidate: Candidate, zone_n
     candidate.time_zone = zone_name
     candidate.time_zone_source = "candidate"
     session.add(candidate)
-    for ref in _refs(session, check.check_id):
-        if ref.time_zone in {None, previous}:
-            ref.time_zone = zone_name
-            session.add(ref)
-    check.flags = [flag for flag in (check.flags or []) if flag not in TIME_ZONE_FLAGS]
-    session.add(check)
-    record_event(session, check.check_id, "time_zone_confirmed", {"time_zone": zone_name, "previous": previous})
+    others = session.exec(
+        select(Check).where(Check.candidate_id == candidate.candidate_id, Check.check_id != check.check_id)
+    ).all()
+    for each in [check, *[other for other in others if other.state not in TERMINAL]]:
+        for ref in _refs(session, each.check_id):
+            if ref.time_zone in {None, previous}:
+                ref.time_zone = zone_name
+                session.add(ref)
+        if each is not check and not TIME_ZONE_FLAGS & set(each.flags or []):
+            continue
+        each.flags = [flag for flag in (each.flags or []) if flag not in TIME_ZONE_FLAGS]
+        session.add(each)
+        record_event(session, each.check_id, "time_zone_confirmed", {"time_zone": zone_name, "previous": previous})
 
 
 def _acknowledge_time_zone(session: Session, check: Check, candidate: Candidate, config: ClientConfig) -> None:

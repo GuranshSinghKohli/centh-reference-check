@@ -374,3 +374,15 @@ def test_valid_transcript_entry_saves():
         saved = session.get(CallAttempt, attempt_id)
         assert saved.transcript == [{"t_seconds": 3.0, "speaker": "reference", "text": "She led the unit."}]
         assert isinstance(saved.transcript[0]["t_seconds"], float)
+
+
+def test_confirmed_time_zone_clears_the_flag_on_every_open_check():
+    with get_session() as session:
+        import_workbook(session, "sunrise_staffing")
+        import_workbook(session, "metro_health_vms")
+        sunrise = check_for(session, "sunrise_staffing", "CAN-1006")
+        metro = check_for(session, "metro_health_vms", "CAN-1006")
+        assert "time_zone_inferred" in sunrise.flags and "time_zone_inferred" in metro.flags
+        handle_candidate_message(session, metro.check_id, "I'm on Central time")
+        assert "time_zone_inferred" not in session.get(Check, sunrise.check_id).flags
+        assert "time_zone_inferred" not in session.get(Check, metro.check_id).flags
