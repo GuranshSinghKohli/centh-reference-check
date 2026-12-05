@@ -23,16 +23,21 @@ load_dotenv(ROOT / ".env")
 from app.channels.sms import test_phone  # noqa: E402
 from app.doctor import FICTIONAL_PHONE  # noqa: E402
 from app.urls import vapi_webhook_url  # noqa: E402
+from app.voice.prompt import spoken_company_name  # noqa: E402
 from app.voice.vapi import VapiError, build_call_payload, create_call  # noqa: E402
 
-PROMPT = (
-    "You are an AI assistant placing a short test call for the Centh reference check engine. "
-    "Say that this is an automated, recorded test call. Then ask exactly two questions, one at a time:\n"
-    "1. What is your name?\n"
-    "2. What city are you in today?\n"
-    "After the second answer, thank them and end the call."
-)
-OPENING = "Hi, this is an AI assistant from the Centh reference check engine. This is a short recorded test call. Is now okay?"
+def prompt() -> str:
+    return (
+        f"You are an AI assistant placing a short test call for the {spoken_company_name()} reference check engine. "
+        "Say that this is an automated, recorded test call. Then ask exactly two questions, one at a time:\n"
+        "1. What is your name?\n"
+        "2. What city are you in today?\n"
+        "After the second answer, thank them and end the call."
+    )
+
+
+def opening() -> str:
+    return f"Hi, this is an AI assistant from {spoken_company_name()}. This is a short recorded test call. Is now okay?"
 
 
 def main() -> int:
@@ -44,7 +49,7 @@ def main() -> int:
     if FICTIONAL_PHONE.match(to):
         print(f"TEST_PHONE is {to}, a placeholder. Set it to your own phone in .env.")
         return 1
-    payload = build_call_payload(system_prompt=PROMPT, opening=OPENING, metadata={"smoke_test": True}, max_duration_seconds=120)
+    payload = build_call_payload(system_prompt=prompt(), opening=opening(), metadata={"smoke_test": True}, max_duration_seconds=120)
     print(f"Calling TEST_PHONE {to}; end-of-call report goes to {vapi_webhook_url()}")
     try:
         call_id = create_call(payload)

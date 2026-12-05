@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+import os
+
 from app.client_config import ClientConfig
+
+
+def spoken_company_name() -> str:
+    """How "Centh" is written for text-to-speech. Written channels keep "Centh"."""
+    return os.getenv("SPOKEN_COMPANY_NAME") or "Senth"
 
 
 RECALL_QUESTIONS = [
@@ -18,10 +25,11 @@ def build_assistant_prompt(
     candidate_name: str,
     reference_name: str,
 ) -> str:
+    company = spoken_company_name()
     disclosure = ""
     if config.disclose_ai_and_recording:
         disclosure = (
-            f"Start by saying you are an AI assistant calling for {config.display_name}, "
+            f"Start by saying you are an AI assistant from {company}, calling for {config.display_name}, "
             "and that the call is recorded. Wait for them to agree before any question.\n"
         )
     questions = "\n".join(
@@ -32,7 +40,8 @@ def build_assistant_prompt(
         for index, question in enumerate(config.questions, start=len(RECALL_QUESTIONS) + 1)
     )
     return (
-        f"You are placing a reference call to {reference_name} about {candidate_name}.\n"
+        f"You work for {company} and are placing a reference call to {reference_name} about {candidate_name} "
+        f"for {config.display_name}. Always say the company name exactly as {company}.\n"
         f"{disclosure}"
         "Ask the recall questions first, in order, and do not skip them.\n"
         "You do not know the candidate's claimed title, dates, unit, or organization. "
@@ -59,9 +68,10 @@ NAME_ACCURACY = (
 
 
 def first_message(config: ClientConfig, reference_name: str) -> str:
+    company = spoken_company_name()
     if config.disclose_ai_and_recording:
         return (
-            f"Hi {reference_name}, this is an AI assistant calling for {config.display_name}. "
+            f"Hi {reference_name}, this is an AI assistant from {company}, calling for {config.display_name}. "
             "This call is recorded and is a reference check. Is now still a good time?"
         )
-    return f"Hi {reference_name}, this is a reference call for {config.display_name}. Is now a good time?"
+    return f"Hi {reference_name}, this is {company}, with a reference call for {config.display_name}. Is now a good time?"

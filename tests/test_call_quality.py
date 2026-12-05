@@ -136,3 +136,40 @@ def test_transcribers_without_hint_support_get_no_hints(live_call, monkeypatch):
     monkeypatch.setenv("VAPI_TRANSCRIBER_MODEL", "gpt-4o-transcribe")
     body, _ = live_call()
     assert body["assistant"]["transcriber"] == {"provider": "openai", "model": "gpt-4o-transcribe", "language": "en"}
+
+
+# ---- 3. Pronunciation ----
+
+
+def test_spoken_text_uses_the_phonetic_company_name(monkeypatch):
+    monkeypatch.setenv("SPOKEN_COMPANY_NAME", "Sennth")
+    config = load_client("sunrise_staffing")
+    prompt = build_assistant_prompt(config, candidate_name="Elena Park", reference_name="Dana Cole")
+    opening = first_message(config, "Dana Cole")
+    for spoken in (prompt, opening):
+        assert "Sennth" in spoken
+        assert "Centh" not in spoken
+    assert "Sunrise Staffing" in opening
+
+
+def test_spoken_company_name_defaults_to_senth(monkeypatch):
+    monkeypatch.delenv("SPOKEN_COMPANY_NAME", raising=False)
+    assert "Senth" in first_message(load_client("sunrise_staffing"), "Dana Cole")
+
+
+def test_sms_text_does_not_change_with_the_spoken_name(monkeypatch):
+    from app.models import Message
+
+    def first_sms(spoken):
+        from app.db import reset_db
+
+        monkeypatch.setenv("SPOKEN_COMPANY_NAME", spoken)
+        reset_db()
+        with get_session() as session:
+            import_workbook(session, "sunrise_staffing", only={"CAN-1001"})
+            bodies = [m.body for m in session.exec(select(Message).where(Message.direction == "outbound")).all()]
+            return [re.sub(r"CHK-[0-9A-F]+", "CHK-ID", body) for body in bodies]
+
+    first, second = first_sms("Senth"), first_sms("Zzenth")
+    assert first == second
+    assert not any("Senth" in body or "Zzenth" in body for body in first)
