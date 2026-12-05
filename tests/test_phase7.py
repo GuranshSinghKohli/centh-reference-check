@@ -11,6 +11,7 @@ from app.states import transition
 from app.workflow import cancel_check, handle_candidate_message, handle_inbound_sms, import_workbook
 
 TEST_PHONE = "+15555550199"
+TEST_EMAIL = "refcheck-test@example.com"
 
 
 def check_for(session, client_id, candidate_id):
@@ -169,3 +170,40 @@ def test_time_zone_is_flagged_when_it_cannot_be_inferred():
         assert "time_zone_unknown" in check.flags
         assert session.get(Candidate, "CAN-9001").time_zone is None
         assert "time zone" in _outbound_to(session, check.check_id, "candidate")[0].body.lower()
+
+
+def test_candidate_without_phone_is_contacted_by_email():
+    config = load_client("sunrise_staffing")
+    with get_session() as session:
+        import_workbook(session, "sunrise_staffing")
+        candidate = session.get(Candidate, "CAN-1010")
+        assert not candidate.phone and candidate.email
+        check = check_for(session, "sunrise_staffing", "CAN-1010")
+        assert check.state == "awaiting_references"
+        first = _outbound_to(session, check.check_id, "candidate")[0]
+        assert first.channel == "email"
+        assert first.intended_address == candidate.email
+        assert first.address_sent_to == TEST_EMAIL
+
+        handle_candidate_message(session, check.check_id, sample_reply(config, "CAN-1010"))
+        assert session.get(Check, check.check_id).state == "contacting_references"
+        assert {m.channel for m in _outbound_to(session, check.check_id, "candidate")} == {"email"}
+        assert all(ref.status == "contacted" for ref in refs_for(session, check.check_id))
+
+
+def test_reference_without_phone_is_still_rejected():
+    config = load_client("sunrise_staffing")
+    with get_session() as session:
+        import_workbook(session, "sunrise_staffing")
+        check = check_for(session, "sunrise_staffing", "CAN-1001")
+        lines = sample_reply(config, "CAN-1001").splitlines()
+        cells = lines[0].split(" | ")
+        cells[6] = ""
+        lines[0] = " | ".join(cells)
+        handle_candidate_message(session, check.check_id, "\n".join(lines))
+
+        no_phone = [ref for ref in refs_for(session, check.check_id) if ref.name == "Dana Cole"]
+        assert len(no_phone) == 1
+        assert no_phone[0].status == "rejected"
+        assert session.get(Check, check.check_id).state == "awaiting_references"
+        assert not [m for m in _outbound_to(session, check.check_id, no_phone[0].ref_id)]

@@ -60,19 +60,20 @@ def record_inbound(
     party: str,
     from_address: str | None,
     body: str,
+    channel: str = "sms",
 ) -> Message:
     message = Message(
         check_id=check_id,
         party=party,
         direction="inbound",
-        channel="sms",
+        channel=channel,
         address_sent_to=None,
         intended_address=from_address,
         body=body,
         created_at=now(),
     )
     session.add(message)
-    record_event(session, check_id, "sms_inbound", {"party": party})
+    record_event(session, check_id, f"{channel}_inbound", {"party": party})
     return message
 
 

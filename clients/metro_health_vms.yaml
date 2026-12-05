@@ -7,6 +7,7 @@ require_supervisor: true
 max_years_since_worked_together: 2
 candidate_channels:
   - sms
+  - email
 reference_channels:
   - sms
 max_collect_attempts: 3

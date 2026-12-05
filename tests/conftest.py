@@ -6,6 +6,7 @@ os.environ["REFCHECK_NOW"] = "2026-12-09T15:00:00+00:00"
 os.environ["NUDGE_AFTER_SECONDS"] = "1000000"
 os.environ["SCHEDULER_ENABLED"] = "0"
 os.environ["TEST_PHONE"] = "+15555550199"
+os.environ["TEST_EMAIL"] = "refcheck-test@example.com"
 os.environ["OPENAI_API_KEY"] = ""
 
 import pytest

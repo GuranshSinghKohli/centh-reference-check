@@ -12,6 +12,7 @@ from openpyxl import load_workbook
 from sqlmodel import Session, select
 
 from app.ats import enqueue, retry_pending
+from app.channels.email import send_email
 from app.channels.sms import record_inbound, send_sms
 from app.client_config import ClientConfig, load_client
 from app.clock import now
@@ -94,8 +95,8 @@ def start_check(session: Session, client_id: str, candidate_id: str, *, commit: 
         flags=flags,
     )
     open_check(session, check)
-    if not _can_text_candidate(candidate, config):
-        _to_review(session, check, config, "missing_phone")
+    if _candidate_channel(candidate, config) is None:
+        _to_review(session, check, config, "missing_contact")
     else:
         _send_collect(session, check, candidate, config)
     if commit:
@@ -191,7 +192,9 @@ def handle_candidate_message(session: Session, check_id: str, body: str, from_nu
     check = _require_check(session, check_id)
     config = load_client(check.client_id)
     candidate = _require_candidate(session, check.candidate_id)
-    record_inbound(session, check_id=check.check_id, party="candidate", from_address=from_number or candidate.phone, body=body)
+    channel = "sms" if from_number else (_candidate_channel(candidate, config) or "sms")
+    from_address = from_number or (candidate.phone if channel == "sms" else normalize_email(candidate.email))
+    record_inbound(session, check_id=check.check_id, party="candidate", from_address=from_address, body=body, channel=channel)
     stated_zone = parse_time_zone(body)
     if stated_zone:
         _save_time_zone(session, check, candidate, stated_zone)
@@ -465,8 +468,21 @@ def _upsert_candidate(session: Session, row: dict) -> Candidate:
     return candidate
 
 
-def _can_text_candidate(candidate: Candidate, config: ClientConfig) -> bool:
-    return "sms" in config.candidate_channels and bool(normalize_phone(candidate.phone))
+def _candidate_channel(candidate: Candidate, config: ClientConfig) -> str | None:
+    """SMS when the candidate has a phone; email only as the fallback."""
+    if "sms" in config.candidate_channels and normalize_phone(candidate.phone):
+        return "sms"
+    if "email" in config.candidate_channels and normalize_email(candidate.email):
+        return "email"
+    return None
+
+
+def _message_candidate(session: Session, check: Check, candidate: Candidate, config: ClientConfig, *, body: str) -> None:
+    channel = _candidate_channel(candidate, config)
+    if channel == "email":
+        send_email(session, check_id=check.check_id, party="candidate", intended_address=normalize_email(candidate.email), body=body)
+    elif channel == "sms":
+        send_sms(session, check_id=check.check_id, party="candidate", intended_address=candidate.phone, body=body)
 
 
 TIME_ZONE_FLAGS = {"time_zone_inferred", "time_zone_unknown"}
@@ -514,11 +530,11 @@ def _save_time_zone(session: Session, check: Check, candidate: Candidate, zone_n
 
 def _acknowledge_time_zone(session: Session, check: Check, candidate: Candidate, config: ClientConfig) -> None:
     """A reply that only gives a time zone is not a failed reference attempt."""
-    send_sms(
+    _message_candidate(
         session,
-        check_id=check.check_id,
-        party="candidate",
-        intended_address=candidate.phone,
+        check,
+        candidate,
+        config,
         body=(
             f"Thanks {candidate.first_name}, we saved {zone_label(candidate.time_zone)} time. "
             f"Next, reply with your {config.references_required} references: name | relationship | "
@@ -548,7 +564,7 @@ def _send_collect(session: Session, check: Check, candidate: Candidate, config: 
         + _time_zone_ask(check, candidate)
         + f"Keep this code in the reply: check:{check.check_id}"
     )
-    send_sms(session, check_id=check.check_id, party="candidate", intended_address=candidate.phone, body=body)
+    _message_candidate(session, check, candidate, config, body=body)
     check.collect_attempts += 1
     check.updated_at = now()
     session.add(check)
@@ -570,11 +586,11 @@ def _ask_again(session: Session, check: Check, candidate: Candidate, config: Cli
     if check.collect_attempts >= config.max_collect_attempts:
         _to_review(session, check, config, "max_collect_attempts")
         return
-    send_sms(
+    _message_candidate(
         session,
-        check_id=check.check_id,
-        party="candidate",
-        intended_address=candidate.phone,
+        check,
+        candidate,
+        config,
         body=(
             f"Thanks {candidate.first_name}. We still need a complete set ({detail}). "
             "Use name | relationship | supervisor yes/no | title | organization | YYYY-MM to YYYY-MM | phone | email. "
@@ -593,8 +609,7 @@ def _parse_reference_text(body: str) -> ExtractedReferenceList:
             continue
         parts = [part.strip() for part in line.split("|")]
         start, end = split_date_range(parts[5])
-        phone = normalize_phone(parts[6])
-        if not parts[0] or not phone:
+        if not parts[0]:
             continue
         relationship = parts[1]
         supervisor_flag = parts[2].lower()
@@ -866,11 +881,11 @@ def _try_finish(session: Session, check: Check, config: ClientConfig) -> bool:
     transition(session, check, "completed", "report_ready")
     enqueue(session, check, config)
     candidate = _require_candidate(session, check.candidate_id)
-    send_sms(
+    _message_candidate(
         session,
-        check_id=check.check_id,
-        party="candidate",
-        intended_address=candidate.phone,
+        check,
+        candidate,
+        config,
         body=(
             f"{config.references_required} of {config.references_required} references complete. "
             f"The hiring team has the report. check:{check.check_id}"
@@ -970,14 +985,14 @@ def _ensure_coverage(session: Session, check: Check, config: ClientConfig, candi
 
 
 def _status_sms(session: Session, check: Check, candidate: Candidate, config: ClientConfig) -> None:
-    if not normalize_phone(candidate.phone):
+    if _candidate_channel(candidate, config) is None:
         return
     done = len([ref for ref in _refs(session, check.check_id) if ref.status == "completed"])
-    send_sms(
+    _message_candidate(
         session,
-        check_id=check.check_id,
-        party="candidate",
-        intended_address=candidate.phone,
+        check,
+        candidate,
+        config,
         body=f"{done} of {config.references_required} references complete. check:{check.check_id}",
     )
 

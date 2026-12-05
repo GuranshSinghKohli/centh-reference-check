@@ -23,7 +23,7 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000) for the desk and [http://127
 - Sunrise Staffing, Elena Park (`CAN-1001`): two references, both corroborated, recommendation Clear, Bullhorn payload.
 - Sunrise Staffing, Priya Shah (`CAN-1003`): dates and title do not match, recommendation Review.
 - Metro Health VMS, Elena Park: three references, one supervisor, last two years, patient-safety question, VMS payload.
-- Noah Patel (`CAN-1010`): selected, but no phone, so the check stops in Needs review.
+- Noah Patel (`CAN-1010`): selected, but no phone, so the candidate is contacted by (simulated) email. His references still need phones.
 
 On a check page, "Use a valid sample" replies for the candidate, "They are free now" schedules inside the call window, and "Run interview" records a simulated call. Outside the window, "now" waits until the next weekday opening.
 

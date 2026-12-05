@@ -48,7 +48,7 @@ def test_import_respects_stage_and_keeps_duplicate_names_apart():
         assert summary["candidates"] == 30
         assert summary["skipped_stage"] == 7
         assert summary["checks_started"] == 23
-        assert summary["needs_review"] == 1
+        assert summary["needs_review"] == 0
         ids = {row.candidate_id for row in session.exec(select(Check)).all()}
         assert "CAN-1011" not in ids
         assert "CAN-1016" not in ids
@@ -63,9 +63,9 @@ def test_import_respects_stage_and_keeps_duplicate_names_apart():
         assert "missing_time_zone" in session.get(Candidate, "CAN-1006").import_issues
         assert "missing_email" in session.get(Candidate, "CAN-1009").import_issues
         assert _check(session, "sunrise_staffing", "CAN-1009").state == "awaiting_references"
+        assert "missing_phone" in session.get(Candidate, "CAN-1010").import_issues
         missing = _check(session, "sunrise_staffing", "CAN-1010")
-        assert missing.state == "needs_review"
-        assert missing.state_reason == "missing_phone"
+        assert missing.state == "awaiting_references"
 
 
 def test_illegal_transition_writes_nothing_and_legal_ones_are_audited():
@@ -366,7 +366,8 @@ def test_dashboard_renders_a_check():
         assert "CAN-1010" in home.text
         detail = client.get(f"/checks/{missing_id}")
         assert detail.status_code == 200
-        assert "missing phone" in detail.text
+        assert "missing_phone" in detail.text
+        assert "outbound · email · candidate" in detail.text
         clients = client.get("/clients")
         assert clients.status_code == 200
         assert "Metro Health VMS" in clients.text
