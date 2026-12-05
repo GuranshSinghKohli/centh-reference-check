@@ -167,7 +167,7 @@
           <p class="text-xs uppercase tracking-[0.12em] text-mute">{{ message.direction }} · {{ message.channel }} · {{ message.party }} · {{ message.created_at.strftime("%b %d %H:%M") }} UTC</p>
           <p class="mt-1 whitespace-pre-wrap">{{ message.body }}</p>
           {% if message.direction == "outbound" %}
-            <p class="mt-1 text-mute">Sent to {{ message.address_sent_to }} · intended {{ message.intended_address or "—" }}</p>
+            <p class="mt-1 text-mute">Sent to {{ message.address_sent_to }} · intended {{ message.intended_address or "—" }} · {{ message.status }}</p>
           {% endif %}
         </li>
       {% else %}

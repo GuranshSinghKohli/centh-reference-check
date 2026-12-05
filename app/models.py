@@ -97,6 +97,8 @@ class Message(SQLModel, table=True):
     address_sent_to: Optional[str] = None
     intended_address: Optional[str] = None
     body: str = ""
+    status: str = "simulated"
+    provider_id: Optional[str] = None
     created_at: datetime = Field(default_factory=now)
 
 

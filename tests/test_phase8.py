@@ -280,3 +280,114 @@ def test_llm_phone_that_is_not_in_the_reply_is_dropped(with_openai):
         chris = session.exec(select(Reference).where(Reference.check_id == check.check_id, Reference.name == "Chris Hale")).one()
         assert chris.status == "rejected"
         assert session.get(Check, check.check_id).state == "awaiting_references"
+
+
+# ---- 8.2 Twilio ----
+
+import xml.etree.ElementTree as ET  # noqa: E402
+
+TWILIO_FROM = "+12025550188"
+TEST_PHONE = "+15555550199"
+
+
+class FakeTwilio:
+    instances = []
+
+    def __init__(self, *args, **kwargs):
+        self.args = args
+        self.kwargs = kwargs
+        self.sent = []
+        self.fail_with = None
+        FakeTwilio.instances.append(self)
+        self.messages = SimpleNamespace(create=self._create)
+
+    def _create(self, **kwargs):
+        if FakeTwilio.fail_with is not None:
+            raise FakeTwilio.fail_with
+        self.sent.append(kwargs)
+        return SimpleNamespace(sid="SM" + "0" * 32, status="queued")
+
+
+@pytest.fixture
+def live_twilio(monkeypatch):
+    FakeTwilio.instances = []
+    FakeTwilio.fail_with = None
+    monkeypatch.setenv("MESSAGING_MODE", "live")
+    monkeypatch.setenv("TWILIO_ACCOUNT_SID", "AC" + "a" * 32)
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "b" * 32)
+    monkeypatch.setenv("TWILIO_FROM_NUMBER", TWILIO_FROM)
+    monkeypatch.setattr("twilio.rest.Client", FakeTwilio)
+    return FakeTwilio
+
+
+def test_live_sms_goes_from_the_twilio_number_to_test_phone(live_twilio):
+    from app.channels.sms import send_sms
+    from app.models import Message
+
+    with get_session() as session:
+        message = send_sms(session, check_id="CHK-TEST0001", party="ref-1", intended_address="+1 202-555-7311", body="Hello")
+        session.commit()
+        client = live_twilio.instances[-1]
+        assert client.args == ("AC" + "a" * 32, "b" * 32)
+        assert client.kwargs["http_client"].timeout == 10
+        assert client.sent == [{"to": TEST_PHONE, "from_": TWILIO_FROM, "body": "Hello"}]
+        saved = session.get(Message, message.id)
+        assert saved.address_sent_to == TEST_PHONE
+        assert saved.intended_address == "+1 202-555-7311"
+        assert saved.status == "sent"
+        assert saved.provider_id == "SM" + "0" * 32
+
+
+def test_live_sms_failure_is_recorded_not_raised(live_twilio):
+    from twilio.base.exceptions import TwilioRestException
+
+    from app.channels.sms import send_sms
+
+    live_twilio.fail_with = TwilioRestException(400, "https://api.twilio.com", msg="unverified number", code=21608)
+    with get_session() as session:
+        message = send_sms(session, check_id="CHK-TEST0001", party="candidate", intended_address="+1 202-555-0101", body="Hello")
+        session.commit()
+        assert message.status == "failed"
+        failed = _events(session, "CHK-TEST0001", "sms_failed")
+        assert len(failed) == 1
+        assert "21608" in failed[0].payload["error"]
+
+
+def test_simulated_sms_never_builds_a_twilio_client(monkeypatch):
+    from app.channels.sms import send_sms
+
+    monkeypatch.setattr("twilio.rest.Client", lambda *a, **k: pytest.fail("Twilio client built in simulated mode"))
+    with get_session() as session:
+        message = send_sms(session, check_id="CHK-TEST0001", party="candidate", intended_address=None, body="Hello")
+        assert message.status == "simulated"
+
+
+def _assert_empty_twiml(response):
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/xml")
+    root = ET.fromstring(response.content)
+    assert root.tag == "Response"
+    assert list(root) == []
+
+
+def test_twilio_webhook_returns_empty_twiml(live_twilio, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    monkeypatch.setattr("app.web.RequestValidator", lambda token: SimpleNamespace(validate=lambda *a: True))
+    with get_session() as session:
+        _sunrise_check(session, "CAN-1002")
+    with TestClient(app) as client:
+        headers = {"X-Twilio-Signature": "ok"}
+        _assert_empty_twiml(client.post("/webhooks/twilio/sms", data={"From": "+12025550101", "Body": "hi"}, headers=headers))
+        _assert_empty_twiml(client.post("/webhooks/twilio/sms", data={"From": "+13125550000", "Body": "who is this"}, headers=headers))
+
+
+def test_startup_banner_shows_the_webhook_urls(monkeypatch):
+    from app.main import startup_banner
+
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://abc123.ngrok-free.app/")
+    text = "\n".join(startup_banner())
+    assert "https://abc123.ngrok-free.app/webhooks/twilio/sms" in text
+    assert "https://abc123.ngrok-free.app/webhooks/vapi" in text

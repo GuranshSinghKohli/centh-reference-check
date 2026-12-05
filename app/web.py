@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import hmac
+import logging
 import os
 from pathlib import Path
 
-from fastapi import APIRouter, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, BackgroundTasks, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlmodel import select
 from twilio.request_validator import RequestValidator
@@ -33,6 +34,7 @@ from app.workflow import (
 )
 
 router = APIRouter()
+log = logging.getLogger("uvicorn.error")
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
 PIPELINE = [
     "awaiting_references",
@@ -278,7 +280,7 @@ def healthz():
 
 
 @router.post("/webhooks/twilio/sms")
-async def twilio_sms(request: Request):
+async def twilio_sms(request: Request, background: BackgroundTasks):
     form = await request.form()
     if messaging_mode() == "live":
         params = {key: str(value) for key, value in form.multi_items()}
@@ -286,12 +288,22 @@ async def twilio_sms(request: Request):
             raise HTTPException(403, "Invalid Twilio signature")
     body = str(form.get("Body") or "")
     sender = str(form.get("From") or "")
+    # Twilio times out after 15 seconds and parsing may call OpenAI, so answer first and work after.
+    background.add_task(_process_inbound_sms, sender, body)
+    return Response(EMPTY_TWIML, media_type="text/xml")
+
+
+EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response/>'
+
+
+def _process_inbound_sms(sender: str, body: str) -> None:
     with get_session() as session:
         try:
             handle_inbound_sms(session, sender, body)
         except LookupError as exc:
-            raise HTTPException(422, str(exc)) from exc
-    return HTMLResponse("<Response></Response>", media_type="text/xml")
+            log.warning("Inbound SMS from %s ignored: %s", sender, exc)
+        except Exception:
+            log.exception("Inbound SMS from %s failed", sender)
 
 
 @router.post("/webhooks/vapi")
