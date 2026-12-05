@@ -23,7 +23,7 @@
     "cost": 0.1843,
     "summary": "Dana Cole supervised the candidate as charge nurse and would rehire her.",
     "transcript": "AI: Hi Dana Cole, this is an AI assistant calling for Sunrise Staffing. This call is recorded and is a reference check. Is now still a good time?\nUser: Yes, that's fine.\nAI: When did you work together?\nUser: From about February 2024 to November 2025.\nAI: What was their role while you worked together?\nUser: She was a registered nurse on our med-surg unit.\nAI: Did you supervise them, or did someone else?\nUser: I did, I was her charge nurse.\nAI: Would you rehire her?\nUser: Yes, without hesitation. She caught a medication error on a night shift once.\nAI: Thank you, that is everything.",
-    "recordingUrl": "https://storage.vapi.ai/0e7b3c52-9d1a-4f0e-8a54-2f6c1d9b7a10-1765292561870-mono.wav",
+    "recordingUrl": "https://example.invalid/redacted",
     "artifact": {
       "messages": [
         { "role": "system", "message": "You are placing a reference call to Dana Cole about Elena Park.", "time": 1765292406120, "secondsFromStart": 0 },
@@ -41,7 +41,7 @@
         { "role": "bot", "message": "Thank you, that is everything.", "time": 1765292449000, "endTime": 1765292451000, "secondsFromStart": 42.88, "duration": 2000, "source": "" }
       ],
       "transcript": "AI: Hi Dana Cole ...",
-      "recordingUrl": "https://storage.vapi.ai/0e7b3c52-9d1a-4f0e-8a54-2f6c1d9b7a10-1765292561870-mono.wav"
+      "recordingUrl": "https://example.invalid/redacted"
     },
     "analysis": { "summary": "Dana Cole supervised the candidate and would rehire her.", "successEvaluation": "true" }
   }

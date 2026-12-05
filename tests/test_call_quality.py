@@ -324,3 +324,60 @@ def test_retry_delay_seconds_must_be_a_positive_number(monkeypatch):
     for bad in ["", "abc", "0", "-5"]:
         monkeypatch.setenv("RETRY_DELAY_SECONDS", bad)
         assert retry_delay(config) == timedelta(minutes=15)
+
+
+# ---- 6. Captured Vapi payloads become fixtures without personal data ----
+
+CAPTURED = {
+    "message": {
+        "type": "end-of-call-report",
+        "endedReason": "customer-ended-call",
+        "call": {
+            "id": "real-call-id",
+            "orgId": "real-org-id",
+            "customer": {"number": "+12025559876", "name": "Gurpreet Singh"},
+            "monitor": {"listenUrl": "wss://phone-call-websocket.aws-us-west-2-backend-production1.vapi.ai/x/listen"},
+        },
+        "assistant": {
+            "firstMessage": "Hi Gurpreet Singh, this is an AI assistant from Senth, calling for Sunrise Staffing.",
+            "server": {"url": "https://abc.ngrok.app/webhooks/vapi", "secret": "whsec-real-secret"},
+            "metadata": {"attempt_id": 42},
+        },
+        "customer": {"number": "+1 (202) 555-9876"},
+        "recordingUrl": "https://storage.vapi.ai/real-call-id-mono.wav",
+        "stereoRecordingUrl": "https://storage.vapi.ai/real-call-id-stereo.wav",
+        "artifact": {
+            "messages": [
+                {"role": "bot", "message": "Hi Gurpreet Singh, about Jordan Reyes.", "secondsFromStart": 0.5},
+                {"role": "user", "message": "Sure, email me at gurpreet@example.org or call 202-555-9876.", "secondsFromStart": 3.0},
+            ],
+            "recording": {"mono": {"combinedUrl": "https://storage.vapi.ai/real-call-id-mono.wav"}},
+        },
+    }
+}
+
+
+def test_captured_payload_is_stripped_of_personal_data():
+    from app.voice.sanitize import sanitize_payload
+
+    clean = sanitize_payload(CAPTURED, {"Gurpreet Singh": "Dana Cole", "Jordan Reyes": "Elena Park"}, call_id="fixture-call")
+    text = json.dumps(clean)
+    for secret in ["Gurpreet", "gurpreet@", "Jordan", "555-9876", "5559876", "whsec-real-secret", "ngrok", "storage.vapi.ai", "real-call-id", "real-org-id", "wss://"]:
+        assert secret not in text
+    message = clean["message"]
+    assert message["call"]["id"] == "fixture-call"
+    assert message["customer"]["number"] == "+15555550199"
+    assert message["assistant"]["metadata"] == {"attempt_id": 1}
+    assert message["artifact"]["messages"][0]["message"] == "Hi Dana Cole, about Elena Park."
+    assert message["artifact"]["messages"][1]["secondsFromStart"] == 3.0
+    assert message["endedReason"] == "customer-ended-call"
+
+
+def test_committed_fixture_has_no_personal_data():
+    from pathlib import Path
+
+    from app.voice.sanitize import personal_data_left
+
+    fixture = json.loads((Path(__file__).parent / "fixtures" / "vapi_end_of_call.json").read_text())
+    assert personal_data_left(fixture) == []
+    assert personal_data_left(CAPTURED)
