@@ -5,10 +5,29 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Column, JSON
+from pydantic import BaseModel, ConfigDict, TypeAdapter
+from sqlalchemy import Column, JSON, event
 from sqlmodel import Field, SQLModel
 
 from app.clock import now
+
+
+class TranscriptEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    t_seconds: float
+    speaker: str
+    text: str
+
+
+_TRANSCRIPT = TypeAdapter(list[TranscriptEntry])
+
+
+def validate_transcript(entries: list | None) -> list[dict] | None:
+    """Raise pydantic.ValidationError unless every entry is {t_seconds, speaker, text}."""
+    if entries is None:
+        return None
+    return [entry.model_dump() for entry in _TRANSCRIPT.validate_python(entries)]
 
 
 class Candidate(SQLModel, table=True):
@@ -98,6 +117,12 @@ class CallAttempt(SQLModel, table=True):
     recalled_to: Optional[str] = None
     relationship_confirmed: Optional[bool] = None
     supervisor_confirmed: Optional[bool] = None
+
+
+@event.listens_for(CallAttempt, "before_insert")
+@event.listens_for(CallAttempt, "before_update")
+def _check_transcript(mapper, connection, attempt: CallAttempt) -> None:
+    attempt.transcript = validate_transcript(attempt.transcript)
 
 
 class ReferenceAssessment(SQLModel, table=True):

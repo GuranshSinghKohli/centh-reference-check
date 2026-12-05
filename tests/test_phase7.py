@@ -322,3 +322,55 @@ def test_vapi_calls_carry_the_webhook_secret(monkeypatch):
     monkeypatch.setattr("app.voice.vapi.httpx.post", fake_post)
     place_call(config=load_client("sunrise_staffing"), candidate_name="Jordan Lee", reference_name="Dana Cole", attempt_id=1)
     assert sent["assistant"]["serverUrlSecret"] == "vapi-secret"
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"t_seconds": "soon", "speaker": "agent", "text": "Hello"},
+        {"t_seconds": 1.0, "speaker": "agent"},
+        {"t_seconds": 1.0, "speaker": None, "text": "Hello"},
+        {"t_seconds": 1.0, "speaker": "agent", "text": "Hello", "ssn": "123-45-6789"},
+        "Hello",
+    ],
+)
+def test_malformed_transcript_entry_is_not_saved(entry):
+    from pydantic import ValidationError
+
+    from app.models import CallAttempt
+
+    with get_session() as session:
+        session.add(CallAttempt(ref_id="ref-1", transcript=[{"t_seconds": 0, "speaker": "agent", "text": "Hi"}, entry]))
+        with pytest.raises(ValidationError):
+            session.commit()
+        session.rollback()
+        assert session.exec(select(CallAttempt)).all() == []
+
+
+def test_malformed_transcript_is_rejected_on_update():
+    from pydantic import ValidationError
+
+    from app.models import CallAttempt
+
+    with get_session() as session:
+        attempt = CallAttempt(ref_id="ref-1")
+        session.add(attempt)
+        session.commit()
+        attempt.transcript = [{"t_seconds": 2.5, "speaker": "reference", "text": 7}]
+        session.add(attempt)
+        with pytest.raises(ValidationError):
+            session.commit()
+
+
+def test_valid_transcript_entry_saves():
+    from app.models import CallAttempt
+
+    with get_session() as session:
+        attempt = CallAttempt(ref_id="ref-1", transcript=[{"t_seconds": 3, "speaker": "reference", "text": "She led the unit."}])
+        session.add(attempt)
+        session.commit()
+        attempt_id = attempt.id
+    with get_session() as session:
+        saved = session.get(CallAttempt, attempt_id)
+        assert saved.transcript == [{"t_seconds": 3.0, "speaker": "reference", "text": "She led the unit."}]
+        assert isinstance(saved.transcript[0]["t_seconds"], float)
