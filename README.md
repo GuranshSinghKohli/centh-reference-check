@@ -18,6 +18,15 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000) for the desk and [http://127
 
 `MESSAGING_MODE=simulated` stores SMS and interviews locally. Live mode sends SMS through Twilio and places the call through Vapi, still to `TEST_PHONE`. Set `OPENAI_API_KEY` and `OPENAI_MODEL` for live extraction. Scoring stays in code either way.
 
+## Live mode
+
+Set `MESSAGING_MODE=live` and fill the Twilio, Vapi, OpenAI, and `PUBLIC_BASE_URL` (ngrok) values in `.env`. Every SMS and call still goes to `TEST_PHONE`.
+
+- `python scripts/doctor.py --live` checks each setting without printing secrets and makes one read-only call per service.
+- `python scripts/smoke_openai.py`, `scripts/smoke_twilio.py`, and `scripts/smoke_vapi.py` test one service each.
+- `python scripts/live_check.py sunrise_staffing CAN-1001` starts a single check. In live mode the desk's Import button loads candidates but starts no checks, because every message would land on the one test phone.
+- Live calls are placed one at a time. "Place live call now" on a check page calls a scheduled reference outside the call window.
+
 ## What the demo shows
 
 - Sunrise Staffing, Elena Park (`CAN-1001`): two references, both corroborated, recommendation Clear, Bullhorn payload.
@@ -30,8 +39,8 @@ On a check page, "Use a valid sample" replies for the candidate, "They are free 
 ## Assumptions
 
 - Eligible stage is whatever the client file lists. Both shipped clients use Selected, so Interviewing, Applied, and Withdrawn never open a check.
-- A missing timezone is stored as a flag and calls use `America/New_York`.
-- A selected candidate with no phone number cannot be texted, so the check goes to needs review.
+- A missing timezone is guessed from the phone's area code and the first message asks the candidate to confirm it. If it cannot be guessed, the check is flagged and calls use `America/New_York`.
+- A selected candidate with no phone number is contacted by (simulated) email. References always need a phone.
 - A missing email is fine when SMS is the candidate channel.
 - Every outbound SMS and call uses `TEST_PHONE`. The message keeps the intended number, and the body includes a check code so replies from the shared test phone still route.
 - Recency uses the claimed end date. Metro's two-year rule is measured from the check date.

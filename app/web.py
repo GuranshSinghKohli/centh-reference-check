@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import json
 import logging
 import os
 from pathlib import Path
@@ -31,6 +32,7 @@ from app.workflow import (
     handle_vapi_event,
     import_workbook,
     record_simulated_outcome,
+    start_call,
 )
 
 router = APIRouter()
@@ -155,6 +157,15 @@ def import_client(client_id: str):
         load_client(client_id)
     except FileNotFoundError as exc:
         raise HTTPException(404, str(exc)) from exc
+    if messaging_mode() == "live":
+        # Every message would land on TEST_PHONE, so live mode starts one check at a time.
+        with get_session() as session:
+            summary = import_workbook(session, client_id, only=set())
+        notice = (
+            f"Live mode: {summary['candidates']} candidates loaded, no checks started. "
+            "Start one with: python scripts/live_check.py " + client_id + " CAN-1001"
+        )
+        return RedirectResponse(f"/?notice={notice}", status_code=303)
     with get_session() as session:
         summary = import_workbook(session, client_id)
     notice = (
@@ -203,6 +214,7 @@ def check_detail(request: Request, check_id: str, notice: str | None = None):
                 "zone_name": effective_zone(candidate),
                 "sample": sample_reply(config, check.candidate_id),
                 "terminal": check.state in TERMINAL,
+                "live_mode": messaging_mode() == "live",
             },
         )
 
@@ -241,6 +253,26 @@ def reference_reply(ref_id: str, body: str = Form(...)):
         handle_reference_message(session, ref_id, body, test_phone())
         check_id = ref.check_id
     return _redirect(check_id, "Reference reply recorded")
+
+
+@router.post("/references/{ref_id}/call")
+def live_call(ref_id: str):
+    with get_session() as session:
+        ref = session.get(Reference, ref_id)
+        if ref is None:
+            raise HTTPException(404, "No reference with that id")
+        check_id = ref.check_id
+        if messaging_mode() != "live":
+            return _redirect(check_id, "Live calls need MESSAGING_MODE=live")
+        # An operator override: skips the call window and the scheduled time.
+        attempt = start_call(session, ref_id, force=True)
+        if attempt is None:
+            notice = "No call placed"
+        elif attempt.status == "failed":
+            notice = f"Vapi call failed: {attempt.ended_reason}"
+        else:
+            notice = f"Calling TEST_PHONE now (Vapi call {attempt.vapi_call_id})"
+    return _redirect(check_id, notice)
 
 
 @router.post("/references/{ref_id}/interview")
@@ -307,10 +339,28 @@ def _process_inbound_sms(sender: str, body: str) -> None:
 
 
 @router.post("/webhooks/vapi")
-async def vapi_webhook(request: Request):
+async def vapi_webhook(request: Request, background: BackgroundTasks):
     if not _vapi_secret_ok(request):
         raise HTTPException(403, "Invalid Vapi webhook secret")
     payload = await request.json()
-    with get_session() as session:
-        handle_vapi_event(session, payload)
+    if os.getenv("VAPI_CAPTURE_PAYLOADS") == "1":
+        _capture_vapi_payload(payload)
+    # Scoring an end-of-call report can take several OpenAI calls; Vapi only needs the 200.
+    background.add_task(_process_vapi_event, payload)
     return {"ok": True}
+
+
+def _capture_vapi_payload(payload: dict) -> None:
+    """Raw payloads include the transcript, so they stay in data/, which git ignores."""
+    folder = Path("data") / "vapi_payloads"
+    folder.mkdir(parents=True, exist_ok=True)
+    kind = str(((payload.get("message") or {}).get("type")) or "unknown").replace("/", "-")
+    (folder / f"{now().strftime('%Y%m%dT%H%M%S%f')}-{kind}.json").write_text(json.dumps(payload, indent=2))
+
+
+def _process_vapi_event(payload: dict) -> None:
+    with get_session() as session:
+        try:
+            handle_vapi_event(session, payload)
+        except Exception:
+            log.exception("Vapi webhook processing failed")

@@ -306,6 +306,9 @@ def test_vapi_calls_carry_the_webhook_secret(monkeypatch):
     sent = {}
 
     class _Response:
+        status_code = 201
+        text = ""
+
         def raise_for_status(self):
             return None
 
@@ -321,7 +324,7 @@ def test_vapi_calls_carry_the_webhook_secret(monkeypatch):
     monkeypatch.setenv("VAPI_WEBHOOK_SECRET", "vapi-secret")
     monkeypatch.setattr("app.voice.vapi.httpx.post", fake_post)
     place_call(config=load_client("sunrise_staffing"), candidate_name="Jordan Lee", reference_name="Dana Cole", attempt_id=1)
-    assert sent["assistant"]["serverUrlSecret"] == "vapi-secret"
+    assert sent["assistant"]["server"]["secret"] == "vapi-secret"
 
 
 @pytest.mark.parametrize(

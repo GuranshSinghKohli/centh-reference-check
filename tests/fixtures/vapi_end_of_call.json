@@ -1,0 +1,48 @@
+{
+  "message": {
+    "timestamp": 1765292700000,
+    "type": "end-of-call-report",
+    "endedReason": "customer-ended-call",
+    "call": {
+      "id": "0e7b3c52-9d1a-4f0e-8a54-2f6c1d9b7a10",
+      "orgId": "3c1f8a2e-5b6d-4e7f-9a0b-1c2d3e4f5a6b",
+      "type": "outboundPhoneCall",
+      "status": "ended",
+      "phoneNumberId": "66666666-7777-8888-9999-000000000000",
+      "customer": { "number": "+15555550199" },
+      "createdAt": "2026-12-09T15:00:05.000Z"
+    },
+    "assistant": {
+      "firstMessage": "Hi Dana Cole, this is an AI assistant calling for Sunrise Staffing. This call is recorded and is a reference check. Is now still a good time?",
+      "metadata": { "attempt_id": 1 }
+    },
+    "customer": { "number": "+15555550199" },
+    "startedAt": "2026-12-09T15:00:06.120Z",
+    "endedAt": "2026-12-09T15:02:41.870Z",
+    "durationSeconds": 155.75,
+    "cost": 0.1843,
+    "summary": "Dana Cole supervised the candidate as charge nurse and would rehire her.",
+    "transcript": "AI: Hi Dana Cole, this is an AI assistant calling for Sunrise Staffing. This call is recorded and is a reference check. Is now still a good time?\nUser: Yes, that's fine.\nAI: When did you work together?\nUser: From about February 2024 to November 2025.\nAI: What was their role while you worked together?\nUser: She was a registered nurse on our med-surg unit.\nAI: Did you supervise them, or did someone else?\nUser: I did, I was her charge nurse.\nAI: Would you rehire her?\nUser: Yes, without hesitation. She caught a medication error on a night shift once.\nAI: Thank you, that is everything.",
+    "recordingUrl": "https://storage.vapi.ai/0e7b3c52-9d1a-4f0e-8a54-2f6c1d9b7a10-1765292561870-mono.wav",
+    "artifact": {
+      "messages": [
+        { "role": "system", "message": "You are placing a reference call to Dana Cole about Elena Park.", "time": 1765292406120, "secondsFromStart": 0 },
+        { "role": "bot", "message": "Hi Dana Cole, this is an AI assistant calling for Sunrise Staffing. This call is recorded and is a reference check. Is now still a good time?", "time": 1765292406900, "endTime": 1765292413100, "secondsFromStart": 0.78, "duration": 6200, "source": "" },
+        { "role": "user", "message": "Yes, that's fine.", "time": 1765292414000, "endTime": 1765292415300, "secondsFromStart": 7.88, "duration": 1300 },
+        { "role": "bot", "message": "When did you work together?", "time": 1765292416200, "endTime": 1765292418000, "secondsFromStart": 10.08, "duration": 1800, "source": "" },
+        { "role": "user", "message": "From about February 2024 to November 2025.", "time": 1765292419500, "endTime": 1765292422800, "secondsFromStart": 13.38, "duration": 3300 },
+        { "role": "bot", "message": "What was their role while you worked together?", "time": 1765292424000, "endTime": 1765292426500, "secondsFromStart": 17.88, "duration": 2500, "source": "" },
+        { "role": "user", "message": "She was a registered nurse on our med-surg unit.", "time": 1765292427400, "endTime": 1765292430900, "secondsFromStart": 21.28, "duration": 3500 },
+        { "role": "bot", "message": "Did you supervise them, or did someone else?", "time": 1765292432000, "endTime": 1765292434400, "secondsFromStart": 25.88, "duration": 2400, "source": "" },
+        { "role": "user", "message": "I did, I was her charge nurse.", "time": 1765292435300, "endTime": 1765292437200, "secondsFromStart": 29.18, "duration": 1900 },
+        { "role": "tool_calls", "toolCalls": [], "time": 1765292438000, "secondsFromStart": 31.88 },
+        { "role": "bot", "message": "Would you rehire her?", "time": 1765292439000, "endTime": 1765292440600, "secondsFromStart": 32.88, "duration": 1600, "source": "" },
+        { "role": "user", "message": "Yes, without hesitation. She caught a medication error on a night shift once.", "time": 1765292441800, "endTime": 1765292447900, "secondsFromStart": 35.68, "duration": 6100 },
+        { "role": "bot", "message": "Thank you, that is everything.", "time": 1765292449000, "endTime": 1765292451000, "secondsFromStart": 42.88, "duration": 2000, "source": "" }
+      ],
+      "transcript": "AI: Hi Dana Cole ...",
+      "recordingUrl": "https://storage.vapi.ai/0e7b3c52-9d1a-4f0e-8a54-2f6c1d9b7a10-1765292561870-mono.wav"
+    },
+    "analysis": { "summary": "Dana Cole supervised the candidate and would rehire her.", "successEvaluation": "true" }
+  }
+}

@@ -111,6 +111,12 @@
               </select>
               <button class="bg-tide text-paper px-3 py-1.5 text-sm" type="submit">Run interview</button>
             </form>
+            {% if live_mode and ref.status == "scheduled" %}
+              <form method="post" action="/references/{{ ref.ref_id }}/call" class="mt-2">
+                <button class="border border-ink px-3 py-1.5 text-sm" type="submit">Place live call now</button>
+                <span class="ml-2 text-xs text-mute">Rings {{ test_phone() }} through Vapi</span>
+              </form>
+            {% endif %}
           {% endif %}
         </article>
       {% else %}

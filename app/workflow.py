@@ -36,7 +36,7 @@ from app.scheduling import slot_for_reply, within_window, zone
 from app.scoring import rollup, score_signal, score_source
 from app.states import TERMINAL, open_check, record_event, transition
 from app.voice.simulate import build as build_simulation
-from app.voice.vapi import parse_end_of_call, place_call
+from app.voice.vapi import VapiError, parse_end_of_call, place_call
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKBOOK = ROOT / "data" / "candidate-export.xlsx"
@@ -110,7 +110,8 @@ def effective_zone(candidate: Candidate, ref: Reference | None = None) -> str:
     return candidate.time_zone or "America/New_York"
 
 
-def import_workbook(session: Session, client_id: str, path: Path | None = None) -> dict:
+def import_workbook(session: Session, client_id: str, path: Path | None = None, *, only: set[str] | None = None) -> dict:
+    """Load every candidate. Start checks for eligible ones, or only for the ids in `only`."""
     config = load_client(client_id)
     rows = _read_rows(path or WORKBOOK)
     summary = {
@@ -120,10 +121,14 @@ def import_workbook(session: Session, client_id: str, path: Path | None = None) 
         "needs_review": 0,
         "skipped_stage": 0,
         "already_open": 0,
+        "not_selected": 0,
     }
     for row in rows:
         summary["candidates"] += 1
         candidate = _upsert_candidate(session, row)
+        if only is not None and candidate.candidate_id not in only:
+            summary["not_selected"] += 1
+            continue
         if candidate.hiring_stage not in config.eligible_stages:
             summary["skipped_stage"] += 1
             continue
@@ -294,6 +299,11 @@ def start_call(session: Session, ref_id: str, *, force: bool = False, simulate: 
         if commit:
             session.commit()
         return None
+    live = not simulate and os.getenv("MESSAGING_MODE") == "live"
+    if live and not force and _live_call_in_progress(session):
+        if commit:
+            session.commit()
+        return None
     if check.state == "scheduled":
         transition(session, check, "interviewing", "call_started")
     elif check.state != "interviewing":
@@ -307,7 +317,7 @@ def start_call(session: Session, ref_id: str, *, force: bool = False, simulate: 
     ref.call_attempts += 1
     session.add(ref)
     record_event(session, check.check_id, "call_started", {"ref_id": ref.ref_id, "attempt_id": attempt.id})
-    if not simulate and os.getenv("MESSAGING_MODE") == "live":
+    if live:
         try:
             attempt.vapi_call_id = place_call(
                 config=config,
@@ -316,12 +326,9 @@ def start_call(session: Session, ref_id: str, *, force: bool = False, simulate: 
                 attempt_id=attempt.id or 0,
             )
         except Exception as exc:
-            attempt.status = "failed"
-            attempt.ended_reason = str(exc)[:300]
-            attempt.ended_at = now()
-            ref.status = "scheduled"
-            if check.state == "interviewing":
-                transition(session, check, "scheduled", "vapi_error")
+            detail = f"{type(exc).__name__}: {exc}" if not isinstance(exc, VapiError) else str(exc)
+            record_event(session, check.check_id, "vapi_error", {"ref_id": ref.ref_id, "attempt_id": attempt.id, "error": detail[:300]})
+            _fail_call(session, check, ref, config, candidate, attempt, reason=f"vapi_error: {detail}"[:300])
     else:
         attempt.vapi_call_id = f"sim-{attempt.id}"
     session.add(attempt)
@@ -352,7 +359,7 @@ def record_simulated_outcome(session: Session, ref_id: str, scenario: str) -> No
 
 def handle_vapi_event(session: Session, payload: dict) -> None:
     parsed = parse_end_of_call(payload)
-    if not parsed or not parsed.get("transcript"):
+    if parsed is None:
         return
     attempt = _attempt_from_vapi(session, parsed)
     if attempt is None or attempt.status != "in_progress":
@@ -361,6 +368,18 @@ def handle_vapi_event(session: Session, payload: dict) -> None:
     check = _require_check(session, ref.check_id)
     config = load_client(check.client_id)
     candidate = _require_candidate(session, check.candidate_id)
+    attempt.vapi_call_id = attempt.vapi_call_id or parsed["vapi_call_id"]
+    if parsed["outcome"] != "completed":
+        record_event(
+            session,
+            check.check_id,
+            "call_not_completed",
+            {"ref_id": ref.ref_id, "attempt_id": attempt.id, "outcome": parsed["outcome"], "vapi_ended_reason": parsed["vapi_ended_reason"]},
+        )
+        attempt.transcript = scrub_transcript(parsed["transcript"], detect_redactions(parsed["transcript"], allow_llm=False))
+        _fail_call(session, check, ref, config, candidate, attempt, reason=parsed["outcome"])
+        session.commit()
+        return
     if not os.getenv("OPENAI_API_KEY"):
         _review_unscored_call(session, check, config, attempt, parsed["transcript"], "missing_openai_key")
         session.commit()
@@ -374,7 +393,7 @@ def handle_vapi_event(session: Session, payload: dict) -> None:
         _review_unscored_call(session, check, config, attempt, parsed["transcript"], "llm_unavailable")
         session.commit()
         return
-    _finalize(session, check, ref, config, candidate, attempt, extract, parsed["transcript"], parsed.get("ended_reason") or "completed")
+    _finalize(session, check, ref, config, candidate, attempt, extract, parsed["transcript"], "completed")
     session.commit()
 
 
@@ -993,9 +1012,9 @@ def _assemble_report(session: Session, check: Check, config: ClientConfig, refs:
     return report
 
 
-def _fail_call(session: Session, check: Check, ref: Reference, config: ClientConfig, candidate: Candidate, attempt: CallAttempt) -> None:
+def _fail_call(session: Session, check: Check, ref: Reference, config: ClientConfig, candidate: Candidate, attempt: CallAttempt, reason: str = "no_answer") -> None:
     attempt.status = "failed"
-    attempt.ended_reason = "no_answer"
+    attempt.ended_reason = reason
     attempt.ended_at = now()
     session.add(attempt)
     if ref.call_attempts < config.max_call_attempts:
@@ -1176,6 +1195,18 @@ def _latest_attempt(session: Session, ref_id: str) -> CallAttempt | None:
     return sorted(rows, key=lambda row: row.id or 0)[-1]
 
 
+LIVE_CALL_STALE_AFTER = timedelta(minutes=15)
+
+
+def _live_call_in_progress(session: Session) -> bool:
+    """Every live call rings TEST_PHONE, so a second one would only hear a busy line."""
+    since = now() - LIVE_CALL_STALE_AFTER
+    rows = session.exec(
+        select(CallAttempt).where(CallAttempt.status == "in_progress", CallAttempt.started_at >= since)
+    ).all()
+    return any(row.vapi_call_id and not row.vapi_call_id.startswith("sim-") for row in rows)
+
+
 def _open_attempt(session: Session, ref_id: str) -> CallAttempt | None:
     rows = session.exec(
         select(CallAttempt).where(CallAttempt.ref_id == ref_id, CallAttempt.status == "in_progress")
@@ -1184,11 +1215,15 @@ def _open_attempt(session: Session, ref_id: str) -> CallAttempt | None:
 
 
 def _attempt_from_vapi(session: Session, parsed: dict) -> CallAttempt | None:
-    if parsed.get("attempt_id"):
-        return session.get(CallAttempt, parsed["attempt_id"])
+    # Vapi's call id is unique across databases; our attempt id is only a fallback.
     if parsed.get("vapi_call_id"):
         rows = session.exec(select(CallAttempt).where(CallAttempt.vapi_call_id == parsed["vapi_call_id"])).all()
-        return rows[-1] if rows else None
+        if rows:
+            return rows[-1]
+    if parsed.get("attempt_id"):
+        attempt = session.get(CallAttempt, parsed["attempt_id"])
+        if attempt is not None and attempt.vapi_call_id in {None, parsed.get("vapi_call_id")}:
+            return attempt
     return None
 
 

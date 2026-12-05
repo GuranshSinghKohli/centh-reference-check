@@ -6,8 +6,66 @@ import os
 
 import httpx
 
+from app.channels.sms import test_phone
 from app.client_config import ClientConfig
+from app.models import validate_transcript
+from app.urls import vapi_webhook_url
 from app.voice.prompt import build_assistant_prompt, first_message
+
+VAPI_CALL_URL = "https://api.vapi.ai/call"
+
+NO_ANSWER_REASONS = {
+    "customer-did-not-answer",
+    "customer-busy",
+    "customer-did-not-give-microphone-permission",
+    "twilio-failed-to-connect-call",
+    "vonage-failed-to-connect-call",
+    "silence-timed-out",
+}
+
+
+class VapiError(Exception):
+    pass
+
+
+def build_call_payload(*, system_prompt: str, opening: str, metadata: dict, max_duration_seconds: int = 600) -> dict:
+    """A transient assistant; nothing is saved in the Vapi dashboard."""
+    return {
+        "phoneNumberId": os.environ["VAPI_PHONE_NUMBER_ID"],
+        "customer": {"number": test_phone()},
+        "assistant": {
+            "firstMessage": opening,
+            "model": {
+                "provider": "openai",
+                "model": os.getenv("OPENAI_MODEL") or "gpt-4o-mini",
+                "messages": [{"role": "system", "content": system_prompt}],
+            },
+            "server": {"url": vapi_webhook_url(), "secret": os.environ["VAPI_WEBHOOK_SECRET"]},
+            "serverMessages": ["end-of-call-report"],
+            "endCallFunctionEnabled": True,
+            "maxDurationSeconds": max_duration_seconds,
+            "metadata": metadata,
+        },
+    }
+
+
+def create_call(payload: dict) -> str:
+    try:
+        response = httpx.post(
+            VAPI_CALL_URL,
+            headers={"Authorization": f"Bearer {os.environ['VAPI_API_KEY']}"},
+            json=payload,
+            timeout=20,
+        )
+    except httpx.HTTPError as exc:
+        raise VapiError(f"{type(exc).__name__}: {exc}") from exc
+    if response.status_code >= 400:
+        raise VapiError(f"HTTP {response.status_code}: {response.text[:300]}")
+    body = response.json()
+    call_id = body.get("id") or (body.get("call") or {}).get("id")
+    if not call_id:
+        raise VapiError(f"no call id in response: {str(body)[:200]}")
+    return call_id
 
 
 def place_call(
@@ -17,73 +75,55 @@ def place_call(
     reference_name: str,
     attempt_id: int,
 ) -> str:
-    phone_id = os.environ["VAPI_PHONE_NUMBER_ID"]
-    base = os.getenv("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/")
-    payload = {
-        "phoneNumberId": phone_id,
-        "customer": {"number": os.getenv("TEST_PHONE", "+15555550199")},
-        "assistant": {
-            "firstMessage": first_message(config, reference_name),
-            "model": {
-                "provider": "openai",
-                "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-                "messages": [
-                    {
-                        "role": "system",
-                        "content": build_assistant_prompt(
-                            config,
-                            candidate_name=candidate_name,
-                            reference_name=reference_name,
-                        ),
-                    }
-                ],
-            },
-            "serverUrl": f"{base}/webhooks/vapi",
-            "serverUrlSecret": os.environ["VAPI_WEBHOOK_SECRET"],
-            "metadata": {"attempt_id": attempt_id},
-        },
-    }
-    response = httpx.post(
-        "https://api.vapi.ai/call",
-        headers={"Authorization": f"Bearer {os.environ['VAPI_API_KEY']}"},
-        json=payload,
-        timeout=20,
+    payload = build_call_payload(
+        system_prompt=build_assistant_prompt(config, candidate_name=candidate_name, reference_name=reference_name),
+        opening=first_message(config, reference_name),
+        metadata={"attempt_id": attempt_id},
     )
-    response.raise_for_status()
-    body = response.json()
-    return body.get("id") or body["call"]["id"]
+    return create_call(payload)
+
+
+def call_outcome(ended_reason: str, transcript: list[dict]) -> str:
+    """completed, voicemail, or no_answer. A call where the reference never spoke is not an interview."""
+    reason = (ended_reason or "").lower()
+    if "voicemail" in reason:
+        return "voicemail"
+    if reason in NO_ANSWER_REASONS or "failed-to-connect" in reason:
+        return "no_answer"
+    if not any(line["speaker"] == "reference" for line in transcript):
+        return "no_answer"
+    return "completed"
 
 
 def parse_end_of_call(payload: dict) -> dict | None:
+    """None for every message type except end-of-call-report."""
     message = payload.get("message") or payload
-    event_type = message.get("type") or payload.get("type")
-    if event_type not in {None, "end-of-call-report"}:
+    if message.get("type") != "end-of-call-report":
         return None
-    call = message.get("call") or payload.get("call") or {}
-    call_id = call.get("id") or message.get("callId")
-    if not call_id and event_type != "end-of-call-report":
-        return None
-    raw_messages = (
-        (message.get("artifact") or {}).get("messages")
-        or message.get("messages")
-        or []
-    )
+    call = message.get("call") or {}
+    raw_messages = (message.get("artifact") or {}).get("messages") or message.get("messages") or []
     transcript = []
     for item in raw_messages:
-        role = item.get("role") or ""
-        speaker = "agent" if role in {"bot", "assistant", "system"} else "reference"
-        text = item.get("message") or item.get("content") or item.get("text") or ""
-        if not text or role == "system":
+        role = item.get("role")
+        if role not in {"bot", "assistant", "user"}:
             continue
-        seconds = item.get("secondsFromStart")
-        if seconds is None:
-            seconds = item.get("time") or 0
-        transcript.append({"t_seconds": float(seconds), "speaker": speaker, "text": text})
-    if not transcript and message.get("transcript"):
-        transcript.append({"t_seconds": 0.0, "speaker": "reference", "text": message["transcript"]})
+        text = (item.get("message") or item.get("content") or "").strip()
+        if not text:
+            continue
+        transcript.append(
+            {
+                "t_seconds": float(item.get("secondsFromStart") or 0.0),
+                "speaker": "reference" if role == "user" else "agent",
+                "text": text,
+            }
+        )
+    transcript = validate_transcript(transcript)
+    ended_reason = message.get("endedReason") or "unknown"
+    metadata = (message.get("assistant") or {}).get("metadata") or (call.get("assistant") or {}).get("metadata") or call.get("metadata") or {}
     return {
-        "vapi_call_id": call_id,
-        "ended_reason": message.get("endedReason") or "completed",
+        "vapi_call_id": call.get("id") or message.get("callId"),
+        "vapi_ended_reason": ended_reason,
+        "outcome": call_outcome(ended_reason, transcript),
         "transcript": transcript,
-        "attempt_id": (call.get("metadata") or message.get("metadata") or {}).get("attempt_id"),
+        "attempt_id": metadata.get("attempt_id"),
     }
