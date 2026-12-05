@@ -272,6 +272,11 @@ def _vapi_secret_ok(request: Request) -> bool:
     return hmac.compare_digest(expected.encode(), supplied.encode())
 
 
+@router.get("/healthz")
+def healthz():
+    return {"ok": True}
+
+
 @router.post("/webhooks/twilio/sms")
 async def twilio_sms(request: Request):
     form = await request.form()
