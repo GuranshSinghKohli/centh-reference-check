@@ -17,9 +17,11 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///data/refcheck.db")
 os.environ["REFCHECK_NOW"] = "2026-12-04T15:00:00+00:00"
 os.environ.setdefault("TEST_PHONE", "+15555550199")
 
+from sqlmodel import select  # noqa: E402
+
 from app.client_config import load_client  # noqa: E402
 from app.db import get_session, init_db, reset_db  # noqa: E402
-from app.models import Check  # noqa: E402
+from app.models import Check, Reference  # noqa: E402
 from app.samples import sample_reply  # noqa: E402
 from app.workflow import (  # noqa: E402
     handle_candidate_message,
@@ -29,11 +31,15 @@ from app.workflow import (  # noqa: E402
 )
 
 
-def _finish(session, check_id: str, scenario: str) -> None:
-    from sqlmodel import select
-    from app.models import Reference
+def _check(session, client_id: str, candidate_id: str) -> Check:
+    rows = session.exec(
+        select(Check).where(Check.client_id == client_id, Check.candidate_id == candidate_id)
+    ).all()
+    return sorted(rows, key=lambda row: row.created_at)[-1]
 
-    client_id, candidate_id = check_id.split(":", 1)
+
+def _finish(session, client_id: str, candidate_id: str, scenario: str) -> None:
+    check_id = _check(session, client_id, candidate_id).check_id
     handle_candidate_message(session, check_id, sample_reply(load_client(client_id), candidate_id))
     refs = session.exec(select(Reference).where(Reference.check_id == check_id)).all()
     for ref in refs:
@@ -54,18 +60,18 @@ def main() -> None:
     with get_session() as session:
         import_workbook(session, "sunrise_staffing")
         import_workbook(session, "metro_health_vms")
-        _finish(session, "sunrise_staffing:CAN-1001", "strong")
-        _finish(session, "sunrise_staffing:CAN-1003", "mismatch")
-        _finish(session, "metro_health_vms:CAN-1001", "strong")
-        for check_id in (
-            "sunrise_staffing:CAN-1001",
-            "sunrise_staffing:CAN-1003",
-            "metro_health_vms:CAN-1001",
-            "sunrise_staffing:CAN-1010",
+        _finish(session, "sunrise_staffing", "CAN-1001", "strong")
+        _finish(session, "sunrise_staffing", "CAN-1003", "mismatch")
+        _finish(session, "metro_health_vms", "CAN-1001", "strong")
+        for client_id, candidate_id in (
+            ("sunrise_staffing", "CAN-1001"),
+            ("sunrise_staffing", "CAN-1003"),
+            ("metro_health_vms", "CAN-1001"),
+            ("sunrise_staffing", "CAN-1010"),
         ):
-            check = session.get(Check, check_id)
+            check = _check(session, client_id, candidate_id)
             print(
-                f"{check_id}: {check.state}"
+                f"{check.check_id} {client_id} {candidate_id}: {check.state}"
                 f" source={check.source_confidence} signal={check.candidate_signal}"
                 f" result={check.overall_recommendation} reason={check.state_reason}"
             )

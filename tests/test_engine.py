@@ -32,6 +32,16 @@ def _refs(session, check_id):
     return session.exec(select(Reference).where(Reference.check_id == check_id)).all()
 
 
+def _check(session, client_id, candidate_id):
+    return session.exec(
+        select(Check).where(Check.client_id == client_id, Check.candidate_id == candidate_id)
+    ).one()
+
+
+def _id(session, client_id, candidate_id):
+    return _check(session, client_id, candidate_id).check_id
+
+
 def test_import_respects_stage_and_keeps_duplicate_names_apart():
     with get_session() as session:
         summary = import_workbook(session, "sunrise_staffing")
@@ -52,15 +62,15 @@ def test_import_respects_stage_and_keeps_duplicate_names_apart():
         assert {row.candidate_id for row in alexes} == {"CAN-1007", "CAN-1008"}
         assert "missing_time_zone" in session.get(Candidate, "CAN-1006").import_issues
         assert "missing_email" in session.get(Candidate, "CAN-1009").import_issues
-        assert session.get(Check, "sunrise_staffing:CAN-1009").state == "awaiting_references"
-        missing = session.get(Check, "sunrise_staffing:CAN-1010")
+        assert _check(session, "sunrise_staffing", "CAN-1009").state == "awaiting_references"
+        missing = _check(session, "sunrise_staffing", "CAN-1010")
         assert missing.state == "needs_review"
         assert missing.state_reason == "missing_phone"
 
 
 def test_illegal_transition_writes_nothing_and_legal_ones_are_audited():
     with get_session() as session:
-        check = Check(check_id="sunrise_staffing:CAN-1001", candidate_id="CAN-1001", client_id="sunrise_staffing", flags=[])
+        check = Check(check_id="CHK-TEST0001", candidate_id="CAN-1001", client_id="sunrise_staffing", flags=[])
         open_check(session, check)
         with pytest.raises(InvalidTransition):
             transition(session, check, "completed", "skip")
@@ -176,10 +186,10 @@ def test_rules_come_from_the_client_file():
     with get_session() as session:
         import_workbook(session, "sunrise_staffing")
         import_workbook(session, "metro_health_vms")
-        handle_candidate_message(session, "sunrise_staffing:CAN-1001", colleagues)
-        handle_candidate_message(session, "metro_health_vms:CAN-1001", colleagues)
-        assert session.get(Check, "sunrise_staffing:CAN-1001").state == "contacting_references"
-        metro = session.get(Check, "metro_health_vms:CAN-1001")
+        handle_candidate_message(session, _id(session, "sunrise_staffing", "CAN-1001"), colleagues)
+        handle_candidate_message(session, _id(session, "metro_health_vms", "CAN-1001"), colleagues)
+        assert _check(session, "sunrise_staffing", "CAN-1001").state == "contacting_references"
+        metro = _check(session, "metro_health_vms", "CAN-1001")
         assert metro.state == "awaiting_references"
         bodies = " ".join(message.body for message in _messages(session, metro.check_id))
         assert "supervisor" in bodies.lower()
@@ -188,7 +198,7 @@ def test_rules_come_from_the_client_file():
 def test_happy_path_is_clear_and_sms_stays_on_the_test_phone():
     with get_session() as session:
         import_workbook(session, "sunrise_staffing")
-        check_id = "sunrise_staffing:CAN-1001"
+        check_id = _id(session, "sunrise_staffing", "CAN-1001")
         handle_candidate_message(session, check_id, sample_reply(load_client("sunrise_staffing")))
         assert session.get(Check, check_id).state == "contacting_references"
         for ref in _refs(session, check_id):
@@ -225,7 +235,7 @@ def test_happy_path_is_clear_and_sms_stays_on_the_test_phone():
 def test_concerning_signal_reviews_even_when_the_source_is_strong():
     with get_session() as session:
         import_workbook(session, "sunrise_staffing")
-        check_id = "sunrise_staffing:CAN-1002"
+        check_id = _id(session, "sunrise_staffing", "CAN-1002")
         handle_candidate_message(session, check_id, sample_reply(load_client("sunrise_staffing")))
         refs = [ref for ref in _refs(session, check_id) if ref.status == "contacted"]
         handle_reference_message(session, refs[0].ref_id, "I'm free now")
@@ -241,8 +251,8 @@ def test_concerning_signal_reviews_even_when_the_source_is_strong():
 def test_mismatch_lowers_source_and_protected_text_is_not_stored():
     with get_session() as session:
         import_workbook(session, "sunrise_staffing")
-        mismatch_id = "sunrise_staffing:CAN-1003"
-        protected_id = "sunrise_staffing:CAN-1004"
+        mismatch_id = _id(session, "sunrise_staffing", "CAN-1003")
+        protected_id = _id(session, "sunrise_staffing", "CAN-1004")
         config = load_client("sunrise_staffing")
         for check_id in (mismatch_id, protected_id):
             handle_candidate_message(session, check_id, sample_reply(config))
@@ -279,7 +289,7 @@ def test_mismatch_lowers_source_and_protected_text_is_not_stored():
 def test_call_me_now_outside_the_window_waits_for_monday():
     with get_session() as session:
         import_workbook(session, "sunrise_staffing")
-        check_id = "sunrise_staffing:CAN-1001"
+        check_id = _id(session, "sunrise_staffing", "CAN-1001")
         handle_candidate_message(session, check_id, sample_reply(load_client("sunrise_staffing")))
         ref = next(ref for ref in _refs(session, check_id) if ref.status == "contacted")
         import os
@@ -298,7 +308,7 @@ def test_call_me_now_outside_the_window_waits_for_monday():
 def test_metro_completion_uses_the_vms_payload():
     with get_session() as session:
         import_workbook(session, "metro_health_vms")
-        check_id = "metro_health_vms:CAN-1001"
+        check_id = _id(session, "metro_health_vms", "CAN-1001")
         handle_candidate_message(session, check_id, sample_reply(load_client("metro_health_vms")))
         refs = [ref for ref in _refs(session, check_id) if ref.status == "contacted"]
         assert len(refs) == 3
@@ -325,17 +335,17 @@ def test_reference_ring_is_penalized_across_candidates():
     )
     with get_session() as session:
         import_workbook(session, "sunrise_staffing")
-        for check_id in ("sunrise_staffing:CAN-1001", "sunrise_staffing:CAN-1002"):
+        for check_id in (_id(session, "sunrise_staffing", "CAN-1001"), _id(session, "sunrise_staffing", "CAN-1002")):
             handle_candidate_message(session, check_id, shared)
-        for check_id in ("sunrise_staffing:CAN-1001", "sunrise_staffing:CAN-1002"):
+        for check_id in (_id(session, "sunrise_staffing", "CAN-1001"), _id(session, "sunrise_staffing", "CAN-1002")):
             for ref in _refs(session, check_id):
                 if ref.status == "contacted":
                     handle_reference_message(session, ref.ref_id, "I'm free now")
-        for check_id in ("sunrise_staffing:CAN-1001", "sunrise_staffing:CAN-1002"):
+        for check_id in (_id(session, "sunrise_staffing", "CAN-1001"), _id(session, "sunrise_staffing", "CAN-1002")):
             for ref in _refs(session, check_id):
                 if ref.status == "scheduled":
                     record_simulated_outcome(session, ref.ref_id, "strong")
-        second = session.get(Check, "sunrise_staffing:CAN-1002")
+        second = _check(session, "sunrise_staffing", "CAN-1002")
         assert "reference_ring" in second.flags
         reasons = " ".join(reason for row in second.report["references"] for reason in row["source_reasons"])
         assert "-30" in reasons
@@ -348,12 +358,13 @@ def test_dashboard_renders_a_check():
 
     with get_session() as session:
         import_workbook(session, "sunrise_staffing")
+        missing_id = _id(session, "sunrise_staffing", "CAN-1010")
     with TestClient(app) as client:
         home = client.get("/")
         assert home.status_code == 200
         assert "CAN-1001" in home.text
         assert "CAN-1010" in home.text
-        detail = client.get("/checks/sunrise_staffing:CAN-1010")
+        detail = client.get(f"/checks/{missing_id}")
         assert detail.status_code == 200
         assert "missing phone" in detail.text
         clients = client.get("/clients")

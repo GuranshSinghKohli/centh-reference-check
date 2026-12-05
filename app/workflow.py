@@ -36,14 +36,68 @@ from app.voice.vapi import parse_end_of_call, place_call
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKBOOK = ROOT / "data" / "candidate-export.xlsx"
-CHECK_CODE = re.compile(r"check:([A-Za-z0-9_]+:CAN-\d+)", re.I)
+CHECK_CODE = re.compile(r"check:(CHK-[0-9A-F]+)", re.I)
 REF_CODE = re.compile(r"ref:([A-Za-z0-9]+)", re.I)
 DECLINE = re.compile(r"\b(stop|decline|don't call|do not call|remove me|wrong number)\b", re.I)
 ACTIVE = {"contacted", "scheduled", "calling", "completed"}
 
 
-def check_key(client_id: str, candidate_id: str) -> str:
-    return f"{client_id}:{candidate_id}"
+class DuplicateActiveCheck(Exception):
+    def __init__(self, existing: Check):
+        self.existing = existing
+        super().__init__(f"{existing.check_id} is already active for {existing.client_id} / {existing.candidate_id}")
+
+
+class IneligibleCandidate(Exception):
+    pass
+
+
+def _new_check_id(session: Session) -> str:
+    while True:
+        check_id = f"CHK-{uuid.uuid4().hex[:8].upper()}"
+        if session.get(Check, check_id) is None:
+            return check_id
+
+
+def _checks_for(session: Session, client_id: str, candidate_id: str) -> list[Check]:
+    return list(
+        session.exec(
+            select(Check).where(Check.client_id == client_id, Check.candidate_id == candidate_id)
+        ).all()
+    )
+
+
+def active_check(session: Session, client_id: str, candidate_id: str) -> Check | None:
+    for check in _checks_for(session, client_id, candidate_id):
+        if check.state not in TERMINAL:
+            return check
+    return None
+
+
+def start_check(session: Session, client_id: str, candidate_id: str, *, commit: bool = True) -> Check:
+    config = load_client(client_id)
+    candidate = _require_candidate(session, candidate_id)
+    if candidate.hiring_stage not in config.eligible_stages:
+        raise IneligibleCandidate(f"{candidate_id} is {candidate.hiring_stage}, not an eligible stage")
+    existing = active_check(session, config.client_id, candidate.candidate_id)
+    if existing is not None:
+        raise DuplicateActiveCheck(existing)
+    flags = [issue for issue in candidate.import_issues if issue == "missing_time_zone"]
+    check = Check(
+        check_id=_new_check_id(session),
+        candidate_id=candidate.candidate_id,
+        client_id=config.client_id,
+        state="awaiting_references",
+        flags=flags,
+    )
+    open_check(session, check)
+    if not _can_text_candidate(candidate, config):
+        _to_review(session, check, config, "missing_phone")
+    else:
+        _send_collect(session, check, candidate, config)
+    if commit:
+        session.commit()
+    return check
 
 
 def effective_zone(candidate: Candidate, ref: Reference | None = None) -> str:
@@ -69,25 +123,15 @@ def import_workbook(session: Session, client_id: str, path: Path | None = None) 
         if candidate.hiring_stage not in config.eligible_stages:
             summary["skipped_stage"] += 1
             continue
-        check_id = check_key(config.client_id, candidate.candidate_id)
-        if session.get(Check, check_id):
+        # Re-importing must not re-check someone whose check already finished.
+        existing = _checks_for(session, config.client_id, candidate.candidate_id)
+        if any(check.state not in {"failed", "cancelled"} for check in existing):
             summary["already_open"] += 1
             continue
-        flags = [issue for issue in candidate.import_issues if issue == "missing_time_zone"]
-        check = Check(
-            check_id=check_id,
-            candidate_id=candidate.candidate_id,
-            client_id=config.client_id,
-            state="awaiting_references",
-            flags=flags,
-        )
-        open_check(session, check)
+        check = start_check(session, config.client_id, candidate.candidate_id, commit=False)
         summary["checks_started"] += 1
-        if not _can_text_candidate(candidate, config):
-            _to_review(session, check, config, "missing_phone")
+        if check.state == "needs_review":
             summary["needs_review"] += 1
-            continue
-        _send_collect(session, check, candidate, config)
     session.commit()
     return summary
 
