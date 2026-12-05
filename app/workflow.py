@@ -324,6 +324,7 @@ def start_call(session: Session, ref_id: str, *, force: bool = False, simulate: 
                 candidate_name=f"{candidate.first_name} {candidate.last_name}",
                 reference_name=ref.name,
                 attempt_id=attempt.id or 0,
+                organization=ref.organization,
             )
         except Exception as exc:
             detail = f"{type(exc).__name__}: {exc}" if not isinstance(exc, VapiError) else str(exc)

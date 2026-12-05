@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 
 import httpx
 
@@ -28,7 +29,31 @@ class VapiError(Exception):
     pass
 
 
-def build_call_payload(*, system_prompt: str, opening: str, metadata: dict, max_duration_seconds: int = 600) -> dict:
+def transcriber_config(hints: list[str]) -> dict:
+    """Boost proper nouns where the transcriber supports it. Hints must never carry claimed titles or dates."""
+    provider = os.getenv("VAPI_TRANSCRIBER_PROVIDER") or "deepgram"
+    model = os.getenv("VAPI_TRANSCRIBER_MODEL") or ("nova-3" if provider == "deepgram" else "")
+    config = {"provider": provider, "model": model, "language": "en"}
+    phrases = list(dict.fromkeys(hint.strip() for hint in hints if hint and hint.strip()))
+    if provider != "deepgram" or not phrases:
+        return config
+    if model.startswith(("nova-3", "flux")):
+        config["keyterm"] = phrases
+    else:
+        # Older Deepgram models boost single words only.
+        words = re.findall(r"[A-Za-z0-9]+", " ".join(phrases))
+        config["keywords"] = [f"{word}:2" for word in dict.fromkeys(words) if len(word) > 1]
+    return config
+
+
+def build_call_payload(
+    *,
+    system_prompt: str,
+    opening: str,
+    metadata: dict,
+    max_duration_seconds: int = 600,
+    transcriber_hints: list[str] | None = None,
+) -> dict:
     """A transient assistant; nothing is saved in the Vapi dashboard."""
     return {
         "phoneNumberId": os.environ["VAPI_PHONE_NUMBER_ID"],
@@ -40,6 +65,7 @@ def build_call_payload(*, system_prompt: str, opening: str, metadata: dict, max_
                 "model": os.getenv("OPENAI_MODEL") or "gpt-4o-mini",
                 "messages": [{"role": "system", "content": system_prompt}],
             },
+            "transcriber": transcriber_config(transcriber_hints or []),
             "server": {"url": vapi_webhook_url(), "secret": os.environ["VAPI_WEBHOOK_SECRET"]},
             "serverMessages": ["end-of-call-report"],
             "endCallFunctionEnabled": True,
@@ -74,11 +100,14 @@ def place_call(
     candidate_name: str,
     reference_name: str,
     attempt_id: int,
+    organization: str | None = None,
 ) -> str:
     payload = build_call_payload(
         system_prompt=build_assistant_prompt(config, candidate_name=candidate_name, reference_name=reference_name),
         opening=first_message(config, reference_name),
         metadata={"attempt_id": attempt_id},
+        # The organization helps the transcriber only; the agent's prompt never sees it.
+        transcriber_hints=[candidate_name, reference_name, organization or "", config.display_name],
     )
     return create_call(payload)
 

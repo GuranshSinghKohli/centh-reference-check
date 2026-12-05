@@ -73,3 +73,66 @@ def test_unconfirmed_name_spellings_are_stored_with_the_call(monkeypatch):
         assert spellings[0] == {"name": "Dana Cole", "kind": "person", "spelled": "D-A-N-A C-O-L-E", "confirmed": True}
         assert spellings[1]["confirmed"] is False
         assert attempt.structured_answers["unconfirmed_names"] == ["Mercy General"]
+
+
+# ---- 2. Transcriber keyword hints ----
+
+import json  # noqa: E402
+
+import httpx  # noqa: E402
+
+
+@pytest.fixture
+def live_call(monkeypatch):
+    monkeypatch.setenv("MESSAGING_MODE", "live")
+    monkeypatch.setenv("VAPI_API_KEY", "11111111-2222-3333-4444-555555555555")
+    monkeypatch.setenv("VAPI_PHONE_NUMBER_ID", "66666666-7777-8888-9999-000000000000")
+    monkeypatch.setenv("VAPI_WEBHOOK_SECRET", "a-long-shared-secret")
+    monkeypatch.setattr("app.channels.sms._twilio_send", lambda to, body: "SM1")
+    sent = []
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        sent.append(json)
+        return httpx.Response(201, json={"id": f"call-{len(sent)}"}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr("app.voice.vapi.httpx.post", fake_post)
+
+    def place():
+        from app.workflow import start_call
+
+        with get_session() as session:
+            ref = _scheduled_ref(session)
+            claims = {"title": ref.claimed_title, "from": ref.claimed_from, "to": ref.claimed_to, "org": ref.organization}
+            start_call(session, ref.ref_id, force=True)
+        return sent[-1], claims
+
+    return place
+
+
+def test_call_payload_boosts_known_names_but_not_claims(live_call):
+    body, claims = live_call()
+    transcriber = body["assistant"]["transcriber"]
+    assert transcriber["provider"] == "deepgram"
+    assert transcriber["model"] == "nova-3"
+    assert {"Elena Park", "Dana Cole", claims["org"]} <= set(transcriber["keyterm"])
+    text = json.dumps(transcriber)
+    for claimed in (claims["title"], claims["from"], claims["to"]):
+        assert claimed and claimed not in text
+    for claimed in (claims["title"], claims["from"], claims["to"], claims["org"]):
+        assert claimed not in body["assistant"]["model"]["messages"][0]["content"]
+
+
+def test_older_deepgram_models_get_single_word_keyword_boosts(live_call, monkeypatch):
+    monkeypatch.setenv("VAPI_TRANSCRIBER_MODEL", "nova-2")
+    body, _ = live_call()
+    transcriber = body["assistant"]["transcriber"]
+    assert "keyterm" not in transcriber
+    assert {"Elena:2", "Park:2", "Dana:2", "Cole:2", "Mercy:2", "General:2"} <= set(transcriber["keywords"])
+    assert all(re.fullmatch(r"[A-Za-z0-9]+:2", word) for word in transcriber["keywords"])
+
+
+def test_transcribers_without_hint_support_get_no_hints(live_call, monkeypatch):
+    monkeypatch.setenv("VAPI_TRANSCRIBER_PROVIDER", "openai")
+    monkeypatch.setenv("VAPI_TRANSCRIBER_MODEL", "gpt-4o-transcribe")
+    body, _ = live_call()
+    assert body["assistant"]["transcriber"] == {"provider": "openai", "model": "gpt-4o-transcribe", "language": "en"}
