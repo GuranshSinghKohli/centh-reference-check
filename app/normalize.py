@@ -200,12 +200,15 @@ def parse_year_month(value: str | None) -> tuple[int, int] | None:
     if not value:
         return None
     text = value.strip().lower().replace(",", " ")
+    if not re.search(r"\d{4}", text):
+        # The transcriber splits a spoken year: "June 20, 24" is June 2024.
+        text = re.sub(r"\b(19|20)\s+(\d{2})\b", r"\1\2", text)
     iso = re.search(r"(\d{4})[-/](\d{1,2})", text)
     if iso:
         year, month = int(iso.group(1)), int(iso.group(2))
         if 1 <= month <= 12:
             return year, month
-    named = re.search(r"([a-z]+)\s+(\d{4})", text)
+    named = re.search(r"([a-z]+)\s+(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(\d{4})", text)
     if named and named.group(1) in _MONTHS:
         return int(named.group(2)), _MONTHS[named.group(1)]
     year_only = re.fullmatch(r"\s*(\d{4})\s*", text)

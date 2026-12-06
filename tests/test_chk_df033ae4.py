@@ -201,3 +201,35 @@ def test_general_praise_and_recall_answers_are_not_examples():
     ]
     assert detect_examples(transcript) == []
     assert locate_quote("She saved a patient during a code.", transcript) is None
+
+
+# ---- 3. Dates: a spoken year the transcriber split is still a year ----
+
+
+@pytest.mark.parametrize("said, parsed", [
+    ("June 20, 24", (2024, 6)),
+    ("September 20 25", (2025, 9)),
+    ("20 24", (2024, 1)),
+    ("June 20, 2024", (2024, 6)),
+    ("2024-06", (2024, 6)),
+])
+def test_split_spoken_years_parse(said, parsed):
+    from app.normalize import parse_year_month
+
+    assert parse_year_month(said) == parsed
+
+
+def test_chris_live_dates_earn_the_full_twenty_points():
+    from app.scoring import score_source
+
+    extract = _extract("chris")
+    assert (extract.recalled_from, extract.recalled_to) == ("June 20, 24", "September 20, 25")
+    source = score_source(
+        relationship_confirmed=True, claimed_from="2024-06", claimed_to="2025-09",
+        recalled_from=extract.recalled_from, recalled_to=extract.recalled_to,
+        claimed_title=None, recalled_title=None, supervisor_confirmed=True, email_domain_matches_org=True,
+        concrete_examples=2, equals_candidate_contact=False, reference_ring=False,
+    )
+    assert source.dates_overlap is True
+    assert "+20 recalled dates overlap the candidate's claim" in source.reasons
+    assert not any("could not recall" in reason for reason in source.reasons)

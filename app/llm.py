@@ -177,6 +177,8 @@ def extract_interview_llm(transcript: list[dict], question_ids: list[str]) -> In
         "concrete_examples lists each specific event the reference described: something the candidate did on a "
         "particular occasion, such as covering extra shifts, catching a medication error, or calling a rapid response. "
         "Give one entry per event, quoting the reference's own line. General praise like 'she was reliable' is not an example. "
+        "Write recalled_from and recalled_to as YYYY-MM when a month and year are said, reading a spoken year the "
+        "transcriber split, like '20 24' or '20, 24', as 2024. "
         "Question ids to answer if present: "
         + ", ".join(question_ids)
         + ". Leave red_flags empty unless they described patient safety, a termination, "
