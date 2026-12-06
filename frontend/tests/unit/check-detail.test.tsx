@@ -113,6 +113,51 @@ describe("check detail", () => {
     expect(within(thread).getByText("+1 202-555-0102")).toBeInTheDocument();
   });
 
+  it("links each other check that used the same contact", async () => {
+    const ring = [
+      { check_id: "CHK-AAAA1111", candidate_id: "CAN-1002", candidate_name: "Marcus Lee", matched: "phone and email", used_as: "reference" },
+      { check_id: null, candidate_id: "CAN-1009", candidate_name: "Jordan Reyes", matched: "phone", used_as: "candidate" },
+    ];
+    setup(checkDetail({ references: [reference({ ring })] }));
+    const dana = await screen.findByRole("article", { name: "Dana Cole" });
+    expect(within(dana).getByText("Same contact used by")).toBeInTheDocument();
+    expect(within(dana).getByRole("link", { name: "Marcus Lee" })).toHaveAttribute("href", "/checks/CHK-AAAA1111");
+    expect(within(dana).getByText(/as reference, same phone and email/)).toBeInTheDocument();
+    expect(within(dana).queryByRole("link", { name: "Jordan Reyes" })).not.toBeInTheDocument();
+    expect(within(dana).getByText("Jordan Reyes")).toBeInTheDocument();
+  });
+
+  it("hides the ring box when no other check used the contact", async () => {
+    setup();
+    const dana = await screen.findByRole("article", { name: "Dana Cole" });
+    expect(within(dana).queryByText("Same contact used by")).not.toBeInTheDocument();
+  });
+
+  it("shows the reference's own title apart from the candidate's claimed title", async () => {
+    setup(checkDetail({ references: [reference({ relationship: "supervisor", is_supervisor: true, reference_title: "charge nurse", organization: "Mercy General", claimed_title: null })] }));
+    const dana = await screen.findByRole("article", { name: "Dana Cole" });
+    expect(within(dana).getByText("Supervisor · charge nurse · Mercy General", { exact: false })).toBeInTheDocument();
+    expect(within(dana).getByText(/Candidate claims no title/)).toBeInTheDocument();
+  });
+
+  it("shows the agent's lines as the API sends them, with Centh", async () => {
+    const user = userEvent.setup();
+    const transcript = [
+      { t_seconds: 0, speaker: "agent", text: "Hi Dana, this is an AI assistant from Centh." },
+      { t_seconds: 3, speaker: "reference", text: "Oh, Synth? Sure." },
+    ];
+    setup(checkDetail({ references: [reference({ transcript })] }));
+    await user.click(await screen.findByRole("button", { name: /Transcript \(2 lines\)/ }));
+    expect(screen.getByText("Hi Dana, this is an AI assistant from Centh.")).toBeInTheDocument();
+    expect(screen.getByText("Oh, Synth? Sure.")).toBeInTheDocument();
+  });
+
+  it("shows the narrative with its cited findings", async () => {
+    const narrative = "Priya Shah (CAN-1001) finished reference checks with a review recommendation. Dana Cole at 00:08: recalled dates do not overlap the dates the candidate claimed.";
+    setup(checkDetail({ check: { narrative } }));
+    expect(await screen.findByText(narrative)).toBeInTheDocument();
+  });
+
   it("explains an unknown check", async () => {
     mockApi([{ path: "/api/meta", body: META }, { path: `/api/checks/${ID}`, status: 404, body: { detail: `No check ${ID}` } }]);
     renderWithProviders(<CheckDetailPage id={ID} />);
