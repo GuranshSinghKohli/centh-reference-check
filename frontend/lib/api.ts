@@ -104,9 +104,11 @@ export interface EventRow {
   created_at: string;
 }
 
+export type IdentityStatus = "confirmed" | "unconfirmed" | "mismatch";
+
 export interface IdentityField {
   value: string | null;
-  status: string;
+  status: IdentityStatus;
   spelled: string | null;
   source: string | null;
 }
@@ -202,6 +204,7 @@ export interface UnconfirmedName {
   field: "reference_name" | "organization" | "mentioned_name";
   value: string | null;
   spelled: string | null;
+  status: "unconfirmed" | "mismatch";
 }
 
 export interface MessageRow {

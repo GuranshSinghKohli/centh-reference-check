@@ -149,5 +149,11 @@ def test_api_carries_the_mismatch_for_the_dashboard():
     assert dana["identity"]["organization"]["status"] == "mismatch"
     penalty = next(rule for rule in dana["assessment"]["breakdown"] if rule["id"] == "identity")
     assert (penalty["status"], penalty["earned"]) == ("penalty", -40)
+    names = {(item["ref_id"], item["field"]): item for item in body["unconfirmed_names"]}
+    assert names[(dana["ref_id"], "reference_name")]["status"] == "mismatch"
+    assert names[(dana["ref_id"], "organization")]["status"] == "mismatch"
+    verify = {reason for finding in body["findings"] if finding["ref_id"] == dana["ref_id"] for reason in finding["verify"]}
+    assert "the reference's spelled name does not match the candidate's listing" in verify
+    assert "the reference's name was not confirmed by spelling" not in verify
     scenarios = TestClient(app).get("/api/meta").json()["scenarios"]
     assert {"value": "identity", "label": "Strong answers, but name and organization do not match"} in scenarios

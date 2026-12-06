@@ -1,7 +1,7 @@
 "use client";
 
 import { motion, useReducedMotion } from "framer-motion";
-import { Check, ChevronRight, Link2, Minus, Phone, X } from "lucide-react";
+import { Check, ChevronRight, Link2, Minus, Phone, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -96,10 +96,10 @@ export function ReferenceCard({ reference: ref, terminal, windowOpen }: { refere
               {ref.identity && (
                 <>
                   <Fact label="Name">
-                    <SpelledValue field={ref.identity.reference_name} />
+                    <SpelledValue field={ref.identity.reference_name} listed={ref.name} />
                   </Fact>
                   <Fact label="Organization">
-                    <SpelledValue field={ref.identity.organization} />
+                    <SpelledValue field={ref.identity.organization} listed={ref.organization} />
                   </Fact>
                 </>
               )}
@@ -131,26 +131,30 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 }
 
 export function IdentityBadge({ label, field }: { label: string; field: IdentityField }) {
-  const confirmed = field.status === "confirmed";
+  const tone = field.status === "confirmed" ? "teal" : field.status === "mismatch" ? "danger" : "amber";
   return (
-    <Pill tone={confirmed ? "teal" : "amber"}>
-      {confirmed ? <Check className="size-3" aria-hidden /> : null}
-      {label} {confirmed ? "confirmed" : "unconfirmed"}
+    <Pill tone={tone}>
+      {field.status === "confirmed" && <Check className="size-3" aria-hidden />}
+      {field.status === "mismatch" && <TriangleAlert className="size-3" aria-hidden />}
+      {label} {field.status}
     </Pill>
   );
 }
 
-function SpelledValue({ field }: { field: IdentityField }) {
+function SpelledValue({ field, listed }: { field: IdentityField; listed: string | null }) {
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
       <span>{field.value || "—"}</span>
-      <span className={cn("text-xs", field.status === "confirmed" ? "text-teal" : "font-medium text-amber")}>{field.status}</span>
+      <span className={cn("text-xs", field.status === "confirmed" && "text-teal", field.status === "unconfirmed" && "font-medium text-amber", field.status === "mismatch" && "font-medium text-destructive")}>
+        {field.status}
+      </span>
       {field.spelled && (
         <span className="font-mono text-xs tracking-wide text-muted-foreground">
           <span className="sr-only">spelled </span>
           {field.spelled}
         </span>
       )}
+      {field.status === "mismatch" && <span className="basis-full text-xs text-muted-foreground">Candidate listed {listed || "nothing"}</span>}
     </span>
   );
 }

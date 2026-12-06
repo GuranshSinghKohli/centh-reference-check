@@ -72,7 +72,8 @@ export function Evidence({ findings, redactions, unconfirmed, references }: { fi
                     <span className="font-medium">{item.value || "Unknown"}</span>
                     <span className="text-muted-foreground">
                       {" "}
-                      · {FIELD_LABEL[item.field]} unconfirmed{nameOf(item.ref_id) ? ` (${nameOf(item.ref_id)})` : ""}
+                      · {FIELD_LABEL[item.field]} {item.status === "mismatch" ? "does not match the candidate's listing" : "unconfirmed"}
+                      {nameOf(item.ref_id) ? ` (${nameOf(item.ref_id)})` : ""}
                     </span>
                     {item.spelled && <span className="ml-2 font-mono text-xs tracking-wide text-muted-foreground">{item.spelled}</span>}
                   </li>

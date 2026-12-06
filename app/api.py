@@ -250,6 +250,7 @@ class UnconfirmedName(BaseModel):
     field: Literal["reference_name", "organization", "mentioned_name"]
     value: Optional[str]
     spelled: Optional[str] = None
+    status: Literal["unconfirmed", "mismatch"] = "unconfirmed"
 
 
 class MessageRow(BaseModel):
@@ -592,7 +593,8 @@ def check_detail(check_id: str) -> CheckDetail:
                 for field in ("reference_name", "organization"):
                     item = getattr(identity, field)
                     if item.status != "confirmed":
-                        unconfirmed.append(UnconfirmedName(ref_id=ref.ref_id, field=field, value=item.value, spelled=item.spelled))
+                        status = "mismatch" if item.status == "mismatch" else "unconfirmed"
+                        unconfirmed.append(UnconfirmedName(ref_id=ref.ref_id, field=field, value=item.value, spelled=item.spelled, status=status))
             last = _latest(attempts)
             for name in ((last.structured_answers or {}).get("unconfirmed_names") or []) if last else []:
                 unconfirmed.append(UnconfirmedName(ref_id=ref.ref_id, field="mentioned_name", value=name))
@@ -627,7 +629,8 @@ def check_detail(check_id: str) -> CheckDetail:
             )
 
         names = {ref.ref_id: ref.name for ref in refs}
-        unconfirmed_refs = {item.ref_id for item in unconfirmed if item.field == "reference_name"}
+        unconfirmed_refs = {item.ref_id for item in unconfirmed if item.field == "reference_name" and item.status == "unconfirmed"}
+        mismatched_refs = {item.ref_id for item in unconfirmed if item.field == "reference_name" and item.status == "mismatch"}
         if check.report:
             raw_findings = list(check.report.get("findings") or [])
             raw_redactions = list(check.report.get("redactions") or [])
@@ -641,6 +644,8 @@ def check_detail(check_id: str) -> CheckDetail:
                 verify.append("the reference's recall disagrees with the candidate's claim")
             if item.get("ref_id") in unconfirmed_refs:
                 verify.append("the reference's name was not confirmed by spelling")
+            if item.get("ref_id") in mismatched_refs:
+                verify.append("the reference's spelled name does not match the candidate's listing")
             findings.append(
                 Finding(
                     ref_id=item.get("ref_id"),

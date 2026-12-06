@@ -94,7 +94,7 @@ function reference(overrides: Partial<ReferenceDetail>): ReferenceDetail {
   };
 }
 
-export function checkDetail(overrides: { check?: Partial<CheckSummary>; references?: ReferenceDetail[] } = {}): CheckDetail {
+export function checkDetail(overrides: { check?: Partial<CheckSummary>; references?: ReferenceDetail[]; unconfirmed_names?: CheckDetail["unconfirmed_names"] } = {}): CheckDetail {
   return {
     check: {
       check_id: "CHK-04C6DDCE",
@@ -178,7 +178,7 @@ export function checkDetail(overrides: { check?: Partial<CheckSummary>; referenc
       },
     ],
     redactions: [{ ref_id: "ref-chris", category: "medical", t_seconds: 102 }],
-    unconfirmed_names: [{ ref_id: "ref-chris", field: "reference_name", value: "Chris Hall", spelled: "C-H-R-I-S H-A-L-L" }],
+    unconfirmed_names: overrides.unconfirmed_names ?? [{ ref_id: "ref-chris", field: "reference_name", value: "Chris Hall", spelled: "C-H-R-I-S H-A-L-L", status: "unconfirmed" }],
     messages: [
       {
         id: 1,

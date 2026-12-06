@@ -156,7 +156,7 @@ function ScoresCard({ data }: { data: CheckDetail }) {
       {check.flags.length > 0 && (
         <div className="mt-3 flex flex-wrap gap-1.5">
           {check.flags.map((flag) => (
-            <Pill key={flag} tone="amber">
+            <Pill key={flag} tone={flag === "identity_mismatch" ? "danger" : "amber"}>
               {humanize(flag)}
             </Pill>
           ))}

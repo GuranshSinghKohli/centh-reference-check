@@ -158,6 +158,44 @@ describe("check detail", () => {
     expect(await screen.findByText(narrative)).toBeInTheDocument();
   });
 
+  it("shows an identity mismatch as its own badge, flag, penalty and evidence", async () => {
+    const mismatch = reference({
+      identity: {
+        reference_name: { value: "Jordan Price", status: "mismatch", spelled: "J-O-R-D-A-N P-R-I-C-E", source: "spelled" },
+        organization: { value: "Saint Lukes", status: "mismatch", spelled: "S-A-I-N-T L-U-K-E-S", source: "spelled" },
+      },
+    });
+    mismatch.assessment!.breakdown = [
+      ...mismatch.assessment!.breakdown,
+      { id: "identity", label: "Identity does not match the candidate's listing", possible: 0, earned: -40, status: "penalty", note: null },
+    ];
+    setup(
+      checkDetail({
+        check: { flags: ["identity_mismatch"], reasons: ["Dana Cole's identity does not match the candidate's listing (spelled Jordan Price, listed as Dana Cole)"] },
+        references: [mismatch],
+      }),
+    );
+    const dana = await screen.findByRole("article", { name: "Dana Cole" });
+    expect(within(dana).getByText("Name mismatch")).toBeInTheDocument();
+    expect(within(dana).queryByText("Name unconfirmed")).not.toBeInTheDocument();
+    expect(within(dana).getByText("Candidate listed Dana Cole")).toBeInTheDocument();
+    expect(within(dana).getByText("Candidate listed Mercy General")).toBeInTheDocument();
+    const table = within(dana).getByRole("table", { name: "Score breakdown for Dana Cole" });
+    expect(within(table).getByRole("rowheader", { name: /Identity does not match/ }).nextSibling).toHaveTextContent("−40");
+    expect(screen.getByText("Identity mismatch")).toBeInTheDocument();
+    expect(screen.getByText(/spelled Jordan Price, listed as Dana Cole/)).toBeInTheDocument();
+  });
+
+  it("lists a mismatched name under names to verify as not matching the listing", async () => {
+    setup(
+      checkDetail({
+        unconfirmed_names: [{ ref_id: "ref-dana", field: "reference_name", value: "Jordan Price", spelled: "J-O-R-D-A-N P-R-I-C-E", status: "mismatch" }],
+      }),
+    );
+    const evidence = (await screen.findByRole("heading", { name: "Evidence" })).closest("section")!;
+    expect(within(evidence).getByText(/reference name does not match the candidate's listing/)).toBeInTheDocument();
+  });
+
   it("explains an unknown check", async () => {
     mockApi([{ path: "/api/meta", body: META }, { path: `/api/checks/${ID}`, status: 404, body: { detail: `No check ${ID}` } }]);
     renderWithProviders(<CheckDetailPage id={ID} />);
