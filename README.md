@@ -44,7 +44,9 @@ npx playwright install chromium   # once
 npm run e2e                   # Playwright smoke
 ```
 
-`npm run e2e` rebuilds the demo database with `scripts/demo.py`, then starts a simulated backend on port 8010 and the dashboard on 3010, so a running desk on 8000/8001 is never touched. Nothing reaches Twilio, Vapi, or OpenAI.
+`npm run e2e` rebuilds the demo database with `scripts/demo.py`, then starts a simulated backend on port 8010, the dashboard on 3010, and a mock ATS on 8011 with its own inbox (`data/ats_updates.e2e.json`), so a running desk on 8000/8001 is never touched. Nothing reaches Twilio, Vapi, or OpenAI.
+
+`scripts/demo.py` always posts ATS updates to `http://127.0.0.1:8011` (override with `DEMO_MOCK_ATS_URL`), never to the live inbox on 8001. Outside the demo, `MOCK_ATS_URL` replaces the host of each client's ATS endpoint when set.
 
 `MESSAGING_MODE=simulated` stores SMS and interviews locally. Live mode sends SMS through Twilio and places the call through Vapi, still to `TEST_PHONE`. Set `OPENAI_API_KEY` and `OPENAI_MODEL` for live extraction. Scoring stays in code either way.
 

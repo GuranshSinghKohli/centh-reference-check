@@ -15,6 +15,8 @@ load_dotenv(ROOT / ".env")
 os.environ["MESSAGING_MODE"] = "simulated"
 DATABASE = Path(os.getenv("DEMO_DATABASE") or ROOT / "data" / "refcheck.db")
 os.environ["DATABASE_URL"] = f"sqlite:///{DATABASE}"
+# The live mock ATS on :8001 keeps only real updates; demo updates go to a separate port.
+os.environ["MOCK_ATS_URL"] = os.getenv("DEMO_MOCK_ATS_URL") or "http://127.0.0.1:8011"
 # A recent weekday morning, so stage times stay in the past when the desk is opened later.
 os.environ["REFCHECK_NOW"] = "2026-12-04T15:00:00+00:00"
 os.environ.setdefault("TEST_PHONE", "+15555550199")
@@ -77,7 +79,7 @@ def main() -> None:
                 f" result={check.overall_recommendation} reason={check.state_reason}"
             )
     print("Desk: http://127.0.0.1:8000")
-    print("Mock ATS: http://127.0.0.1:8001")
+    print(f"Mock ATS: {os.environ['MOCK_ATS_URL']} (start one with: uvicorn mock_ats.server:app --port 8011)")
 
 
 if __name__ == "__main__":

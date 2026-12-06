@@ -12,7 +12,7 @@ from pathlib import Path
 from openpyxl import load_workbook
 from sqlmodel import Session, select
 
-from app.ats import enqueue, retry_pending
+from app.ats import ats_endpoint, enqueue, retry_pending
 from app.channels.email import send_email
 from app.channels.sms import record_inbound, send_sms
 from app.client_config import ClientConfig, load_client
@@ -468,7 +468,7 @@ def run_due(session: Session) -> None:
                 _nudge_reference(session, check, ref, config, nudge_after, moment)
             if ref.status == "scheduled" and ref.scheduled_at and ref.scheduled_at <= moment:
                 start_call(session, ref.ref_id, commit=False)
-    retry_pending(session, lambda client_id: load_client(client_id).ats.endpoint)
+    retry_pending(session, lambda client_id: ats_endpoint(load_client(client_id)))
     session.commit()
 
 

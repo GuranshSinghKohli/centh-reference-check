@@ -42,6 +42,40 @@ def test_clear_button_posts_to_the_endpoint_and_returns_to_the_inbox(store):
     assert json.loads(store.read_text()) == []
 
 
+def test_ats_endpoint_comes_from_the_client_file_unless_mock_ats_url_is_set(monkeypatch):
+    from app.ats import ats_endpoint
+    from app.client_config import load_client
+
+    sunrise = load_client("sunrise_staffing")
+    monkeypatch.setenv("MOCK_ATS_URL", "")
+    assert ats_endpoint(sunrise) == sunrise.ats.endpoint == "http://127.0.0.1:8001/updates"
+    monkeypatch.setenv("MOCK_ATS_URL", "http://127.0.0.1:8011/")
+    assert ats_endpoint(sunrise) == "http://127.0.0.1:8011/updates"
+
+
+def test_delivery_and_retries_go_to_mock_ats_url(monkeypatch):
+    from sqlmodel import select
+
+    from app.db import get_session
+    from app.models import AtsOutbox
+    from app.workflow import run_due
+    from tests.test_api import _finish
+
+    monkeypatch.setenv("MOCK_ATS_URL", "http://127.0.0.1:8011")
+    posted = []
+
+    def refuse(url, **kwargs):
+        posted.append(url)
+        raise ConnectionError("refused")
+
+    monkeypatch.setattr("app.ats.httpx.post", refuse)
+    _finish("CAN-1001", "strong")
+    with get_session() as session:
+        run_due(session)
+        assert session.exec(select(AtsOutbox)).one().attempts == 2
+    assert posted == ["http://127.0.0.1:8011/updates"] * 2
+
+
 def test_reset_live_demo_clears_the_mock_ats(monkeypatch):
     from scripts import reset_live_demo
 

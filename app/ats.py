@@ -2,12 +2,23 @@
 
 from __future__ import annotations
 
+import os
+from urllib.parse import urlsplit
+
 import httpx
 from sqlmodel import Session, select
 
 from app.client_config import ClientConfig
 from app.models import AtsOutbox, Candidate, Check
 from app.states import record_event
+
+
+def ats_endpoint(config: ClientConfig) -> str:
+    """MOCK_ATS_URL, when set, replaces the scheme and host of the client's endpoint, so demos and e2e post elsewhere."""
+    base = (os.getenv("MOCK_ATS_URL") or "").strip().rstrip("/")
+    if not base:
+        return config.ats.endpoint
+    return base + urlsplit(config.ats.endpoint).path
 
 
 def build_payload(config: ClientConfig, check: Check, candidate: Candidate) -> dict:
@@ -69,7 +80,7 @@ def enqueue(session: Session, check: Check, config: ClientConfig) -> AtsOutbox |
     )
     session.add(row)
     session.flush()
-    deliver(session, row, config.ats.endpoint)
+    deliver(session, row, ats_endpoint(config))
     record_event(session, check.check_id, "ats_enqueued", {"event": check.state, "delivered": row.delivered})
     return row
 

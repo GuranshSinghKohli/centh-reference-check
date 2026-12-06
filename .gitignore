@@ -4,5 +4,5 @@ __pycache__/
 .DS_Store
 .pytest_cache/
 .venv/
-data/ats_updates.json
+data/ats_updates*.json
 data/vapi_payloads/
