@@ -18,6 +18,7 @@ SCORE_WORDS = ("recommend", "confidence", "signal")
 
 
 QUOTE_MATCH = 0.8
+MIN_QUOTE_WORDS = 4
 
 
 FILLERS = {"um", "umm", "uh", "uhh", "uhm", "erm", "er", "ah", "hmm", "mm", "mhm"}
@@ -57,15 +58,18 @@ def quote_match(quote: str | None, transcript: list[dict]) -> tuple[str | None, 
     """The first window of reference lines that carries the quote, or the closest one, with the share of quote words matched."""
     if not quote or not quote.strip() or quote.strip() == "[redacted]":
         return None, 0.0
-    blob = "\n".join((line.get("text") or "") for line in transcript).lower()
+    # Only the reference's own words are evidence: never the agent's question read back.
+    said = [line.get("text") or "" for line in transcript if line.get("speaker") == "reference" and (line.get("text") or "").strip()]
     wanted = _quote_words(quote)
     normalized = " ".join(wanted)
-    if quote.strip().lower() in blob or (
-        normalized and any(f" {normalized} " in f" {' '.join(_quote_words(line.get('text') or ''))} " for line in transcript)
-    ):
+    lines = [" ".join(_quote_words(text)) for text in said]
+    # A short quote ("Absolutely.") is evidence only as a whole answer, not as two words lifted from one.
+    if normalized and normalized in lines:
         return quote.strip(), 1.0
-    if len(wanted) < 4:
+    if len(wanted) < MIN_QUOTE_WORDS:
         return None, 0.0
+    if quote.strip().lower() in "\n".join(said).lower() or any(f" {normalized} " in f" {line} " for line in lines):
+        return quote.strip(), 1.0
     runs: list[list[str]] = [[]]
     for line in transcript:
         if line.get("speaker") == "reference" and (line.get("text") or "").strip():

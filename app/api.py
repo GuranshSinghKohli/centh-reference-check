@@ -37,6 +37,7 @@ from app.workflow import (
     handle_reference_message,
     import_workbook,
     record_simulated_outcome,
+    reply_refused,
     start_call,
     start_check,
 )
@@ -888,6 +889,9 @@ def reference_reply(ref_id: str, body: ReferenceReply) -> ActionResult:
             raise _not_found("reference")
         if not body.body.strip():
             raise HTTPException(422, "Reply not recorded: the reply is empty")
+        refused = reply_refused(ref, session.get(Check, ref.check_id))
+        if refused:
+            raise HTTPException(409, f"Reply not applied: {refused}")
         handle_reference_message(session, ref_id, body.body, test_phone())
         return ActionResult(message="Reference reply recorded", check_id=ref.check_id)
 

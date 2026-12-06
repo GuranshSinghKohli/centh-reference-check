@@ -39,6 +39,7 @@ from app.workflow import (
     handle_vapi_event,
     import_workbook,
     record_simulated_outcome,
+    reply_refused,
     start_call,
 )
 
@@ -320,8 +321,11 @@ def reference_reply(ref_id: str, body: str = Form(...)):
         ref = session.get(Reference, ref_id)
         if ref is None:
             raise HTTPException(404, "No reference with that id")
-        handle_reference_message(session, ref_id, body, test_phone())
         check_id = ref.check_id
+        refused = reply_refused(ref, session.get(Check, check_id))
+        if refused:
+            return _redirect(check_id, f"Reply not applied: {refused}")
+        handle_reference_message(session, ref_id, body, test_phone())
     return _redirect(check_id, "Reference reply recorded")
 
 

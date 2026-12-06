@@ -11,6 +11,8 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from openpyxl import load_workbook
+from sqlalchemy import update
+from sqlalchemy.orm.attributes import set_committed_value
 from sqlmodel import Session, select
 
 from app.ats import ats_endpoint, enqueue, retry_pending
@@ -299,12 +301,31 @@ def handle_candidate_message(session: Session, check_id: str, body: str, from_nu
     session.commit()
 
 
+REPLY_STATUSES = {"contacted", "scheduled"}
+
+
+def reply_refused(ref: Reference, check: Check) -> str | None:
+    """Why a reference's text cannot change anything now, or None while the engine is waiting for it.
+
+    A finished or in-progress reference must not be booked again: "tomorrow 2pm" after the call would dial them twice."""
+    if check.state in TERMINAL:
+        return f"the check is {check.state.replace('_', ' ')}"
+    if ref.status not in REPLY_STATUSES:
+        return f"{ref.name} is {ref.status.replace('_', ' ')}"
+    return None
+
+
 def handle_reference_message(session: Session, ref_id: str, body: str, from_number: str | None = None) -> None:
     ref = _require_ref(session, ref_id)
     check = _require_check(session, ref.check_id)
     config = load_client(check.client_id)
     candidate = _require_candidate(session, check.candidate_id)
     record_inbound(session, check_id=check.check_id, party=ref.ref_id, from_address=from_number or ref.phone, body=body)
+    refused = reply_refused(ref, check)
+    if refused:
+        record_event(session, check.check_id, "reference_reply_ignored", {"ref_id": ref.ref_id, "status": ref.status, "check_state": check.state})
+        session.commit()
+        return
     if WRONG_PERSON_TEXT.search(body):
         ref.status = "wrong_person"
         session.add(ref)
@@ -440,6 +461,21 @@ def start_call(session: Session, ref_id: str, *, force: bool = False, simulate: 
         if commit:
             session.commit()
         return None
+    startable = (
+        check.state in {"scheduled", "interviewing"}
+        or (force and check.state in {"needs_review", "contacting_references"})
+        or (check.state == "contacting_references" and ref.status == "scheduled")
+    )
+    if not startable:
+        if commit:
+            session.commit()
+        return None
+    was_scheduled = ref.status == "scheduled"
+    if not _claim_for_call(session, ref):
+        session.expire(ref)
+        if commit:
+            session.commit()
+        return None
     if check.state == "scheduled":
         transition(session, check, "interviewing", "call_started")
     elif force and check.state == "needs_review":
@@ -447,14 +483,10 @@ def start_call(session: Session, ref_id: str, *, force: bool = False, simulate: 
     elif force and check.state == "contacting_references":
         transition(session, check, "scheduled", "operator_call")
         transition(session, check, "interviewing", "operator_call")
-    elif check.state == "contacting_references" and ref.status == "scheduled":
+    elif check.state == "contacting_references" and was_scheduled:
         # A reference's own time must not wait for the other references to reply.
         transition(session, check, "scheduled", "call_due")
         transition(session, check, "interviewing", "call_started")
-    elif check.state != "interviewing":
-        if commit:
-            session.commit()
-        return None
     attempt = CallAttempt(ref_id=ref.ref_id, status="in_progress", started_at=now(), window_override=override)
     session.add(attempt)
     session.flush()
@@ -488,6 +520,21 @@ def start_call(session: Session, ref_id: str, *, force: bool = False, simulate: 
     if commit:
         session.commit()
     return attempt
+
+
+def _claim_for_call(session: Session, ref: Reference) -> bool:
+    """Set the reference to calling only if no other session (the scheduler, a "now" text) got there first."""
+    claimed = session.execute(
+        update(Reference)
+        .where(Reference.ref_id == ref.ref_id, Reference.status == ref.status)
+        .values(status="calling")
+        .execution_options(synchronize_session=False)
+    )
+    if claimed.rowcount != 1:
+        return False
+    # The row now says calling; without this, setting the status back to its old value later would write nothing.
+    set_committed_value(ref, "status", "calling")
+    return True
 
 
 RECALLABLE = {"unreachable", "interrupted"}
@@ -548,6 +595,13 @@ def handle_vapi_event(session: Session, payload: dict) -> None:
     if parsed is None:
         return
     attempt = _attempt_from_vapi(session, parsed)
+    if attempt is not None and attempt.ended_reason == LOST_CALL_REASON:
+        # The payload is captured on disk; an operator can re-score or call again.
+        late = session.get(Reference, attempt.ref_id)
+        if late is not None:
+            record_event(session, late.check_id, "late_end_of_call_report", {"ref_id": late.ref_id, "attempt_id": attempt.id})
+            session.commit()
+        return
     if attempt is None or attempt.status != "in_progress":
         return
     ref = _require_ref(session, attempt.ref_id)
@@ -647,25 +701,66 @@ def cancel_check(session: Session, check_id: str) -> None:
 
 
 def run_due(session: Session) -> None:
+    """One scheduler tick. Each check commits on its own, so a call placed is visible at once and one broken check
+    cannot stop the others' calls, nudges or ATS retries."""
     nudge_after = int(os.getenv("NUDGE_AFTER_SECONDS", "3600"))
     moment = now()
-    checks = session.exec(select(Check)).all()
-    for check in checks:
-        if check.state in {"completed", "failed", "cancelled"}:
-            continue
-        config = load_client(check.client_id)
-        candidate = session.get(Candidate, check.candidate_id)
-        if candidate is None:
-            continue
-        if check.state == "awaiting_references":
-            _nudge_candidate(session, check, candidate, config, nudge_after, moment)
-        for ref in _refs(session, check.check_id):
-            if ref.status == "contacted":
-                _nudge_reference(session, check, ref, config, nudge_after, moment)
-            if ref.status == "scheduled" and ref.scheduled_at and ref.scheduled_at <= moment:
-                start_call(session, ref.ref_id, commit=False)
-    retry_pending(session, lambda client_id: ats_endpoint(load_client(client_id)))
-    session.commit()
+    check_ids = session.exec(select(Check.check_id).where(Check.state.not_in(TERMINAL))).all()
+    for check_id in check_ids:
+        try:
+            _run_due_check(session, check_id, nudge_after, moment)
+            session.commit()
+        except Exception:
+            session.rollback()
+            log.exception("Scheduler: %s failed this tick; the other checks still ran", check_id)
+    try:
+        retry_pending(session, lambda client_id: ats_endpoint(load_client(client_id)))
+        session.commit()
+    except Exception:
+        session.rollback()
+        log.exception("Scheduler: ATS retries failed this tick")
+
+
+def _run_due_check(session: Session, check_id: str, nudge_after: int, moment) -> None:
+    check = session.get(Check, check_id)
+    if check is None or check.state in TERMINAL:
+        return
+    config = load_client(check.client_id)
+    candidate = session.get(Candidate, check.candidate_id)
+    if candidate is None:
+        return
+    if check.state == "awaiting_references":
+        _nudge_candidate(session, check, candidate, config, nudge_after, moment)
+    for ref in _refs(session, check.check_id):
+        if ref.status == "calling":
+            _recover_lost_call(session, check, ref, config, candidate, moment)
+        if ref.status == "contacted":
+            _nudge_reference(session, check, ref, config, nudge_after, moment)
+        if ref.status == "scheduled" and ref.scheduled_at and ref.scheduled_at <= moment:
+            start_call(session, ref.ref_id, commit=False)
+
+
+LOST_CALL_REASON = "no_end_of_call_report"
+
+
+def call_report_timeout() -> timedelta:
+    """Vapi ends a call within 10 minutes; a call with no report long after that is lost, not still talking."""
+    return timedelta(minutes=int(os.getenv("CALL_REPORT_TIMEOUT_MINUTES", "30")))
+
+
+def _recover_lost_call(session: Session, check: Check, ref: Reference, config: ClientConfig, candidate: Candidate, moment) -> None:
+    """A reference left 'calling' because the end-of-call webhook never came would block the check forever."""
+    attempt = _open_attempt(session, ref.ref_id)
+    if attempt is not None and as_utc(attempt.started_at) > moment - call_report_timeout():
+        return
+    if attempt is None:
+        ref.status = "scheduled"
+        ref.scheduled_at = moment
+        session.add(ref)
+        record_event(session, check.check_id, "call_status_repaired", {"ref_id": ref.ref_id})
+        return
+    record_event(session, check.check_id, "call_report_missing", {"ref_id": ref.ref_id, "attempt_id": attempt.id, "vapi_call_id": attempt.vapi_call_id})
+    _fail_call(session, check, ref, config, candidate, attempt, reason=LOST_CALL_REASON)
 
 
 def _read_rows(path: Path) -> list[dict]:
@@ -1319,17 +1414,20 @@ def _score_call(
         )
     allowed, near = _known_names(session, check, config, candidate)
     allowed.update(item["value"] for item in identity.values() if item["value"])
-    kept = [
-        {
-            **item,
-            "claim": mask_names(display_text(item["claim"]), allowed, near),
-            "quote": mask_names(display_quote(item["quote"], clean), allowed, near),
-        }
-        for item in keep_findings(findings, clean)
-    ]
+    def shown(items: list[dict]) -> list[dict]:
+        """Findings whose quote the reference said, with the model's claim held to the same guardrail as the quote."""
+        claimed = [{**item, "claim": scrub_plain(display_text(item.get("claim") or "")) or ""} for item in items]
+        usable = [item for item in claimed if item["claim"].replace("[redacted]", "").strip()]
+        return [
+            {**item, "claim": mask_names(item["claim"], allowed, near), "quote": mask_names(display_quote(item["quote"], clean), allowed, near)}
+            for item in keep_findings(usable, clean)
+        ]
+
+    kept = shown(findings)
     if _reference_spoke(transcript) and not kept and previous.get("findings"):
-        kept = list(previous["findings"])
-        incomplete.append("findings")
+        kept = shown(previous["findings"])
+        if kept:
+            incomplete.append("findings")
     note = EXTRACTION_INCOMPLETE if incomplete else None
     if note:
         record_event(session, check.check_id, "extraction_incomplete", {"ref_id": ref.ref_id, "kept_previous": incomplete})
@@ -1893,12 +1991,11 @@ def _latest_attempt(session: Session, ref_id: str) -> CallAttempt | None:
     return sorted(rows, key=lambda row: row.id or 0)[-1]
 
 
-LIVE_CALL_STALE_AFTER = timedelta(minutes=15)
-
-
 def _live_call_in_progress(session: Session) -> bool:
-    """Every live call rings TEST_PHONE, so a second one would only hear a busy line."""
-    since = now() - LIVE_CALL_STALE_AFTER
+    """Every live call rings TEST_PHONE, so a second one would only hear a busy line.
+
+    Same timeout as the lost-call recovery: a shorter one would let a second call ring while the first is unresolved."""
+    since = now() - call_report_timeout()
     rows = session.exec(
         select(CallAttempt).where(CallAttempt.status == "in_progress", CallAttempt.started_at >= since)
     ).all()

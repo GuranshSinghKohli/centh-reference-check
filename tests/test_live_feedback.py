@@ -82,7 +82,7 @@ def test_raw_transcript_is_stored_unchanged_and_the_desk_shows_centh(live_call):
 def test_report_text_shows_centh(live_call):
     extract = llm.InterviewExtract(
         relationship_confirmed=True,
-        findings=[llm.FindingDraft(claim="The Senth assistant confirmed the relationship.", quote="Hi Dana, this is an AI assistant from Senth.", t_seconds=0.0)],
+        findings=[llm.FindingDraft(claim="The Senth assistant confirmed the relationship.", quote="Yes, I supervised her.", t_seconds=3.0)],
     )
     with get_session() as session:
         check, (chris, dana) = _refs(session)
@@ -90,7 +90,7 @@ def test_report_text_shows_centh(live_call):
         attempt = session.exec(select(CallAttempt).where(CallAttempt.ref_id == dana.ref_id)).one()
         finding = attempt.structured_answers["findings"][0]
         assert finding["claim"] == "The Centh assistant confirmed the relationship."
-        assert finding["quote"] == "Hi Dana, this is an AI assistant from Centh."
+        assert finding["quote"] == "Yes, I supervised her."
 
 
 # ---- 2. The reference's own title is not the candidate's claim ----
@@ -433,7 +433,7 @@ def _api_reference(check_id, name):
     return body, next(ref for ref in body["references"] if ref["name"] == name)
 
 
-def test_api_transcript_and_findings_show_centh_while_the_raw_transcript_is_kept(live_call):
+def test_api_transcript_shows_centh_while_the_raw_transcript_is_kept_and_the_agents_words_are_not_evidence(live_call):
     extract = llm.InterviewExtract(
         relationship_confirmed=True,
         findings=[llm.FindingDraft(claim="Confirmed the relationship.", quote="Hi Dana, this is an AI assistant from Synth, calling for Sunrise Staffing.", t_seconds=0.0)],
@@ -445,7 +445,7 @@ def test_api_transcript_and_findings_show_centh_while_the_raw_transcript_is_kept
     body, ref = _api_reference(check_id, "Dana Cole")
     assert ref["transcript"][0]["text"] == "Hi Dana, this is an AI assistant from Centh, calling for Sunrise Staffing."
     assert ref["transcript"][1]["text"] == "Oh, Synth? Yes, I supervised her."
-    assert [item["quote"] for item in body["findings"] if item["ref_id"] == ref_id] == ["Hi Dana, this is an AI assistant from Centh, calling for Sunrise Staffing."]
+    assert [item["quote"] for item in body["findings"] if item["ref_id"] == ref_id] == [], "a finding quoting the agent's own line is dropped"
     with get_session() as session:
         stored = session.exec(select(CallAttempt).where(CallAttempt.ref_id == ref_id)).one().transcript
         assert stored[0]["text"] == "Hi Dana, this is an AI assistant from Synth, calling for Sunrise Staffing."
