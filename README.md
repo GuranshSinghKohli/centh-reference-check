@@ -4,7 +4,7 @@ Healthcare staffing agencies must check a clinician's references before the clin
 
 1. It texts the candidate for references and parses the free-text reply.
 2. It texts each reference to set a time, inside the client's call window and in the reference's own time zone.
-3. An AI voice agent (Vapi) calls the reference, has them spell their name and organization, asks blind recall questions and the client's own questions.
+3. An AI voice agent (Vapi) calls the reference, has them say their name and organization (spelling only when it doesn't match), asks blind recall questions and the client's own questions.
 4. Code scores the call on two separate axes, writes a report where every finding is backed by a transcript quote, and rolls it up to **Clear** or **Review**.
 5. It posts status updates to the client's ATS or VMS (a mock one here) through an outbox.
 
@@ -117,14 +117,14 @@ Each entry gives the problem, what I did, and why.
 - What I did: the agent is told never to ask about protected topics. Volunteered content is redacted from the transcript and report, and only the category and timestamp are logged.
 - Why: the report stays usable without carrying information nobody should act on.
 
-**Deterministic name spelling plus transcriber hints.**
-- Problem: speech-to-text mangles proper nouns ("Centh" became "Synth", names came out as near-misses).
-- What I did: the reference spells their name and organization letter by letter, the agent reads it back, and code parses the letters, with no model involved. Known names go to Deepgram as keyterm boosts. Transcripts show "Centh" wherever the transcriber wrote a variant, and the raw text is kept for audit.
-- Why: spelling is the one place where a letter-level answer beats a best guess.
+**Say first, spell only on a mismatch, plus transcriber hints.**
+- Problem: speech-to-text mangles proper nouns ("Centh" became "Synth", names came out as near-misses), and letter-by-letter spelling over the phone mangles them too (on CHK-DF033AE4 "Chris" came out as "b h r I s").
+- What I did: the reference says their full name and organization. Code matches what they said to the candidate's listing word by word, by Double Metaphone code or a small edit distance, so "Kris Hail" and "Dana Kolts" confirm. Only when the name sounds different does the agent ask them to spell it and read it back. The letters are then compared after folding letters a phone line confuses (B/C/D/E/G/P/T/V/Z, M/N, F/S, I/Y, A/J/K). The organization is never in the agent's prompt, so the agent asks for its spelling only when the name was unclear or the person's own name needed spelling. Known names go to Deepgram as keyterm boosts. Transcripts show "Centh" wherever the transcriber wrote a variant, and the raw text is kept for audit.
+- Why: a spoken name is easier to say than to spell and still checkable, and a spelling is only worth the friction when the spoken name didn't match.
 
 **Identity mismatch.**
 - Problem: whoever answers the reference's number might not be the person the candidate listed.
-- What I did: the spelled name and organization are fuzzy-matched against the candidate's listing, allowing small transcription errors (edit distance about 20% of the length, or containment). A real mismatch is marked "mismatch", costs 40 points, flags the check and sends it to Review. Both dashboards show "Candidate listed X".
+- What I did: the spoken and spelled name and organization are matched against the candidate's listing, allowing transcription errors (phonetic codes, confusable letters, edit distance about 20% of the length, or containment). It is a mismatch only when what they said doesn't sound like the listing and the spelling they agreed to clearly differs. A mismatch is marked "mismatch", costs 40 points, flags the check and sends it to Review. Both dashboards show "Candidate listed X".
 - Why: "Mercy Genral" is a typo; "Jordan Price" for "Dana Cole" is a different person.
 
 **Reference-ring detection.**
@@ -215,6 +215,7 @@ Each entry gives what happened, then the fix.
 - **OpenAI strict-schema bug.** The first live run failed at extraction because OpenAI strict mode rejects open-ended objects, which unit tests with a mocked client never exercise. Fix: answers became a list of `{question_id, answer}`, and a test now checks every response model against OpenAI's strict-schema rules.
 - **Turn-taking: cut-offs, then over-long waits.** The agent first jumped in while references were still thinking, then after tuning waited too long after complete answers. Fix: separate waits for finished and unfinished speech, smart endpointing, an idle check-in, and a prompt rule to move on right after a complete answer. All values are configurable.
 - **Speech-to-text mangling names.** "Centh" was heard as "Synth" and reference names came back as near-misses. Fix: letter-by-letter spelling with read-back, deterministic parsing, transcriber keyterm hints, and a display layer that shows "Centh".
+- **A real reference flagged as someone else, with no examples or dates.** On CHK-DF033AE4 Chris Hale spelled "b h r I s", then "c, c for cat, h r I f", and the parser built "B-H-R-I-S C-C-H-R-I-F", a mismatch. Both references told specific stories but got 0/15 for examples, and Chris's "June 20 24 to September 20 25" scored as could not recall. Fix: say-first identity with phonetic and confusable-letter matching, examples verified by fuzzy quote matching and counted from the told events, and split spoken years read as years. Both transcripts are a scenario in the matrix.
 - **Voicemail false positives.** Vapi's voicemail detector hung up on real people answering. Fix: detection is off by default (`VAPI_VOICEMAIL_DETECTION=on` re-enables it). The transcript check still catches carrier greetings.
 - **Silence timeouts misread as no answer.** On CHK-DAAF64AD a reference spelled their name, answered the dates and then went quiet; Vapi ended on `silence-timed-out`, which was scored as no answer and used up the last attempt. Fix: the interrupted state, which keeps the transcript, doesn't count the attempt, and resumes with only the unanswered questions.
 - **Calling without naming the person.** The opening ("Hi, Dana Cole. This is an AI assistant…") never asked for the reference or said who the call was about. Fix: "Hi, may I speak with Dana Cole? I'm an AI assistant from Centh calling on behalf of Sunrise Staffing about a reference for Elena Park." If it's the wrong person, the agent apologizes and ends the call, and the reference is marked `wrong_person` and flagged.
@@ -223,7 +224,7 @@ Each entry gives what happened, then the fix.
 
 ## Scenario matrix
 
-Seven end-to-end scenarios pin down how the engine treats trust and sentiment. Each one, defined in `app/scenarios.py`, scripts how each reference persona behaves on the call (dates, role, email, supervisor, examples, rehire, a concern, generic answers, a different spelled identity, a volunteered protected detail) and the outcome the check must reach. All run for Elena Park (CAN-1001) at Sunrise Staffing.
+Eight end-to-end scenarios pin down how the engine treats trust and sentiment. Each one, defined in `app/scenarios.py`, scripts how each reference persona behaves on the call (dates, role, email, supervisor, examples, rehire, a concern, generic answers, a different spelled identity, a volunteered protected detail) and the outcome the check must reach. `live_df033ae4` instead replays both real transcripts from live check CHK-DF033AE4 (saved in `tests/fixtures/`) with the extract the model returned. All run for Elena Park (CAN-1001) at Sunrise Staffing.
 
 | Scenario | Dana Cole | Chris Hale | Expected source / signal / result | Also checked |
 |---|---|---|---|---|
@@ -234,6 +235,7 @@ Seven end-to-end scenarios pin down how the engine treats trust and sentiment. E
 | `identity_mismatch` | strong | spells another name and organization | low / positive / REVIEW | `identity_mismatch` flag, −40, Chris capped at low |
 | `protected_info` | volunteers a medical-leave detail | strong | high / positive / CLEAR | "1 item redacted: medical", never in findings or narrative |
 | `date_mismatch` | dates don't overlap the claim | strong | high / positive / REVIEW | dates 0/20, `dates_mismatch` flag, Sunrise's `date_mismatch: review` rule, explained in the report |
+| `live_df033ae4` | live replay: says her name; "Kolts", "Normal 2025" | live replay: spells "b h r I s", "c, c for cat", "June 20 24" | high / positive / CLEAR | both identities confirmed, examples 15/15 for both, Chris's dates 20/20 |
 
 Run the whole matrix (simulated: its own `data/autopilot.db`, no SMS, calls or model calls):
 
@@ -251,7 +253,7 @@ Each run prints an expected-vs-actual table (source level, signal, result, flags
 ## Testing
 
 ```bash
-pytest -q -rf                                 # backend: 419 tests, including every scenario in the matrix
+pytest -q -rf                                 # backend: 457 tests, including every scenario in the matrix
 python scripts/autopilot.py --all             # the scenario matrix, expected vs actual (see Scenario matrix)
 cd frontend
 npm test && npm run typecheck && npm run lint # Vitest + Testing Library: 47 tests

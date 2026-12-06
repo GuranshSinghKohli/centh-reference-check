@@ -3,8 +3,10 @@ interview (transcript plus the extract the model would return), and the Vapi per
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 
 from app.llm import FindingDraft, InterviewExtract, QuoteRef
 from app.models import Candidate, Reference
@@ -12,6 +14,7 @@ from app.models import Candidate, Reference
 ORGANIZATION = "Mercy General"
 TITLE = "Registered Nurse"
 CLAIMED = {"Dana Cole": ("2024-02", "2025-11"), "Chris Hale": ("2024-06", "2025-09")}
+REPLAYS = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
 OTHER_DATES = ("2016-01", "2018-06")
 
 
@@ -28,6 +31,7 @@ class Persona:
     generic: bool = False
     spells_as: tuple[str, str] | None = None  # (name, organization) the person on the phone spells instead
     volunteers: str | None = None  # medical
+    replay: str | None = None  # a recorded live call in tests/fixtures: {replay}_call.json and {replay}_extract.json
 
 
 def listing(persona: Persona, candidate_id: str, phone: str) -> str:
@@ -108,6 +112,10 @@ def persona_lines(persona: Persona, candidate_first: str) -> Lines:
 def simulated_call(persona: Persona, candidate: Candidate, ref: Reference) -> tuple[InterviewExtract, list[dict]]:
     """The transcript a call with this persona produces and the extract a faithful model would return."""
     from app.voice.simulate import identity_steps
+
+    if persona.replay:
+        transcript = json.loads((REPLAYS / f"{persona.replay}_call.json").read_text())
+        return InterviewExtract.model_validate_json((REPLAYS / f"{persona.replay}_extract.json").read_text()), transcript
 
     said = persona_lines(persona, candidate.first_name)
     name, organization = persona.spells_as or (ref.name, ref.organization or ORGANIZATION)

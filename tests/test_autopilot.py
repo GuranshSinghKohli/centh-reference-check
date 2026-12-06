@@ -45,8 +45,8 @@ def whole_matrix(tmp_path_factory):
 def test_all_runs_every_scenario_and_passes(whole_matrix):
     tmp, result = whole_matrix
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "7/7 scenarios passed (simulated)" in result.stdout
-    assert result.stdout.count("=> PASS") == 7
+    assert "8/8 scenarios passed (simulated)" in result.stdout
+    assert result.stdout.count("=> PASS") == 8
 
 
 def test_each_table_shows_expected_and_actual_side_by_side(whole_matrix):
@@ -63,7 +63,7 @@ def test_check_ids_are_saved_for_the_dashboard(whole_matrix):
     tmp, result = whole_matrix
     saved = json.loads((tmp / "runs.json").read_text())
     assert saved["mode"] == "simulated" and saved["database"].endswith("autopilot.db")
-    assert [run["scenario"] for run in saved["runs"]][0] == "clear_both" and len(saved["runs"]) == 7
+    assert [run["scenario"] for run in saved["runs"]][0] == "clear_both" and len(saved["runs"]) == 8
     for run in saved["runs"]:
         assert re.fullmatch(r"CHK-[0-9A-F]{8}", run["check_id"]) and run["passed"]
         assert f"http://localhost:3000/checks/{run['check_id']}" in result.stdout

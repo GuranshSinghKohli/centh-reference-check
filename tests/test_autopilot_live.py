@@ -110,3 +110,11 @@ def test_live_run_gives_each_reference_its_persona_then_scores_the_check(vapi, m
     assert [url.rsplit("/", 1)[1] for method, url, _ in vapi if method == "DELETE"] == ["assistant-1", "assistant-2"]
     saved = json.loads((autopilot.runs_file()).read_text())
     assert saved["mode"] == "live" and saved["runs"][0]["passed"]
+
+
+def test_live_skips_the_recorded_replay_scenarios(vapi, capsys):
+    assert autopilot.main(["--scenario", "live_df033ae4", "--live"], ask=lambda prompt: "yes") == 2
+    out = capsys.readouterr().out
+    assert "Skipping live_df033ae4: a replay of a recorded call runs only in simulated mode." in out
+    assert "WARNING" not in out
+    assert not [item for item in vapi if item[0] != "GET"]

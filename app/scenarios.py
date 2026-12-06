@@ -46,6 +46,7 @@ class Scenario:
     dana: Persona
     chris: Persona
     expected: Expected
+    reply: str | None = None  # the candidate's own reply, for a replayed live check
     personas: tuple[Persona, ...] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -118,6 +119,32 @@ def _dates_reason(check: Check, report: dict) -> tuple[str, str, bool]:
     return wanted, found, found == wanted and wanted in report["narrative"]
 
 
+def _both_confirmed(check: Check, report: dict) -> tuple[str, str, bool]:
+    rows = [_row(report, name) for name in ("Dana Cole", "Chris Hale")]
+    actual = "; ".join(f"{row['name'].split()[0]} name {row['name_status']}, organization {row['organization_status']}" for row in rows)
+    ok = all(row["name_status"] == row["organization_status"] == "confirmed" for row in rows)
+    return "both names and organizations confirmed", actual, ok
+
+
+def _examples_for_both(check: Check, report: dict) -> tuple[str, str, bool]:
+    earned = {name: next(row for row in score_breakdown(_row(report, name)["source_reasons"]) if row["id"] == "examples")["earned"] for name in ("Dana Cole", "Chris Hale")}
+    return "examples 15/15 for both", ", ".join(f"{name.split()[0]} {points}/15" for name, points in earned.items()), set(earned.values()) == {15}
+
+
+def _chris_dates_full(check: Check, report: dict) -> tuple[str, str, bool]:
+    reasons = _row(report, "Chris Hale")["source_reasons"]
+    dates = next(row for row in score_breakdown(reasons) if row["id"] == "dates")
+    recall = any("could not recall" in reason for reason in reasons)
+    actual = f"{dates['earned']}/{dates['possible']}" + (", could not recall" if recall else "")
+    return "Chris: dates 20/20", actual, dates["earned"] == 20 and not recall
+
+
+# The references as the live check stored them from Elena's reply (no claimed title), in the rules' listing format.
+LIVE_DF033AE4_REPLY = (
+    "Dana Cole | my supervisor | yes |  | Mercy General | Feb 2024 to Nov 2025 | 202-555-7711 | dana.cole@mercygeneral.org\n"
+    "Chris Hale | my supervisor | yes |  | Mercy General | Jun 2024 to Sep 2025 | 202-555-7722 | chris.hale@mercygeneral.org"
+)
+
 STRONG = {"supervisor": True, "dates": "match", "role": "match", "email": "work", "examples": 2, "rehire": "yes"}
 
 SCENARIOS: list[Scenario] = [
@@ -181,11 +208,26 @@ SCENARIOS: list[Scenario] = [
             extras=(("dates", _dates_zero_of_twenty), ("reason", _dates_reason)),
         ),
     ),
+    Scenario(
+        "live_df033ae4",
+        "Replay of live check CHK-DF033AE4: Dana says her name, Chris spells his with transcriber slips; both tell concrete events.",
+        Persona("Dana Cole", replay="chk_df033ae4_dana"),
+        Persona("Chris Hale", replay="chk_df033ae4_chris"),
+        Expected(
+            "high",
+            "positive",
+            "clear",
+            extras=(("identity", _both_confirmed), ("examples", _examples_for_both), ("dates", _chris_dates_full)),
+        ),
+        reply=LIVE_DF033AE4_REPLY,
+    ),
 ]
 BY_NAME = {scenario.name: scenario for scenario in SCENARIOS}
 
 
 def candidate_reply(scenario: Scenario) -> str:
+    if scenario.reply:
+        return scenario.reply
     return "\n".join(listing(persona, CANDIDATE, PHONES[persona.name]) for persona in scenario.personas)
 
 

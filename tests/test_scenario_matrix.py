@@ -6,10 +6,10 @@ from app.db import get_session
 from app.scenarios import BY_NAME, SCENARIOS, evaluate, run_simulated, table
 from app.workflow import _attach_finding, import_workbook
 
-NAMES = ["clear_both", "one_negative", "low_source_positive", "mixed_hesitant", "identity_mismatch", "protected_info", "date_mismatch"]
+NAMES = ["clear_both", "one_negative", "low_source_positive", "mixed_hesitant", "identity_mismatch", "protected_info", "date_mismatch", "live_df033ae4"]
 
 
-def test_the_matrix_holds_the_seven_scenarios_in_order():
+def test_the_matrix_holds_the_eight_scenarios_in_order():
     assert [scenario.name for scenario in SCENARIOS] == NAMES
 
 

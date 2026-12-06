@@ -157,6 +157,12 @@ def run_live_matrix(chosen: list[Scenario], *, yes: bool, ask=input) -> int:
     if problems:
         print("Not starting the live autopilot:\n" + "\n".join(f"  - {problem}" for problem in problems))
         return 2
+    replays = [scenario.name for scenario in chosen if any(persona.replay for persona in scenario.personas)]
+    if replays:
+        print(f"Skipping {', '.join(replays)}: a replay of a recorded call runs only in simulated mode.")
+        chosen = [scenario for scenario in chosen if scenario.name not in replays]
+    if not chosen:
+        return 2
     calls = 2 * len(chosen)
     print(
         f"WARNING: this places {calls} real Vapi calls ({len(chosen)} scenario(s) x 2 references). Each call is billed twice,\n"
