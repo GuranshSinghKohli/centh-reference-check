@@ -8,6 +8,8 @@ from app.normalize import dates_overlap, titles_match
 
 SIGNAL_RANK = {"positive": 2, "mixed": 1, "concerning": 0}
 LEVEL_RANK = {"high": 2, "medium": 1, "low": 0}
+MAX_POINTS = 100
+TITLE_POINTS = 15
 
 
 @dataclass
@@ -17,6 +19,8 @@ class SourceScore:
     reasons: list[str] = field(default_factory=list)
     dates_overlap: bool | None = None
     title_match: bool | None = None
+    title_status: str = "not_recalled"
+    achievable: int = MAX_POINTS
 
 
 def level_for(score: int, high_min: int = 70, medium_min: int = 40) -> str:
@@ -48,7 +52,9 @@ def score_source(
     score = 0
     reasons: list[str] = []
     overlap = dates_overlap(claimed_from, claimed_to, recalled_from, recalled_to)
-    title = titles_match(claimed_title, recalled_title)
+    applicable = bool((claimed_title or "").strip())
+    title = titles_match(claimed_title, recalled_title) if applicable else None
+    title_status = "not_applicable" if not applicable else {True: "match", False: "mismatch", None: "not_recalled"}[title]
 
     if relationship_confirmed:
         score += 20
@@ -58,11 +64,13 @@ def score_source(
         reasons.append("+20 recalled dates overlap the candidate's claim")
     elif overlap is False:
         reasons.append("recalled dates do not overlap the candidate's claim")
-    if title is True:
-        score += 15
+    if title_status == "match":
+        score += TITLE_POINTS
         reasons.append("+15 recalled title matches the candidate's claim")
-    elif title is False:
+    elif title_status == "mismatch":
         reasons.append("recalled title does not match the candidate's claim")
+    elif title_status == "not_applicable":
+        reasons.append("title check not applicable: the candidate claimed no title (15 points excluded)")
     if supervisor_confirmed:
         score += 15
         reasons.append("+15 supervisor confirmed on the call")
@@ -72,7 +80,11 @@ def score_source(
     if concrete_examples >= 2:
         score += 15
         reasons.append("+15 at least two concrete examples")
-    if overlap is None or title is None:
+    if title_status == "not_applicable":
+        if overlap is None:
+            score -= 20
+            reasons.append("-20 could not recall dates")
+    elif overlap is None or title is None:
         score -= 20
         reasons.append("-20 could not recall dates or title")
     if equals_candidate_contact:
@@ -89,6 +101,8 @@ def score_source(
         reasons=reasons,
         dates_overlap=overlap,
         title_match=title,
+        title_status=title_status,
+        achievable=MAX_POINTS - (TITLE_POINTS if title_status == "not_applicable" else 0),
     )
 
 

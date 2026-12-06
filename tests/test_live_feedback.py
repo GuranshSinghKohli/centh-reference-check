@@ -136,3 +136,63 @@ def test_extraction_prompt_separates_the_references_title_from_the_candidates():
     source = inspect.getsource(extract_references_llm)
     assert "reference_title" in source and "claimed_title" in source
     assert "reference_title" in llm.ExtractedReference.model_fields
+
+
+# ---- 3. Title rule compares the recalled title with the candidate's own claim ----
+
+
+def _score(**overrides):
+    from app.scoring import score_source
+
+    values = dict(
+        relationship_confirmed=True, claimed_from="Feb 2024", claimed_to="Nov 2025", recalled_from="March 2024",
+        recalled_to="October 2025", claimed_title=None, recalled_title="staff RN", supervisor_confirmed=True,
+        email_domain_matches_org=True, concrete_examples=2, equals_candidate_contact=False, reference_ring=False,
+    )
+    return score_source(**{**values, **overrides})
+
+
+def test_title_rule_is_not_applicable_when_the_candidate_claimed_no_title():
+    result = _score(claimed_title=None, recalled_title="staff RN")
+    assert result.title_status == "not_applicable"
+    assert result.title_match is None
+    assert result.score == 85 and result.achievable == 85
+    assert "title check not applicable: the candidate claimed no title (15 points excluded)" in result.reasons
+    assert not any("could not recall" in reason or "title does not match" in reason for reason in result.reasons)
+
+
+def test_not_applicable_title_still_penalises_unrecalled_dates_only():
+    result = _score(claimed_title=None, recalled_title=None, recalled_from=None, recalled_to=None)
+    assert result.title_status == "not_applicable"
+    assert "-20 could not recall dates" in result.reasons
+    assert result.score == 20 + 15 + 15 + 15 - 20
+
+
+def test_recalled_title_for_the_candidate_matches_the_candidates_claim():
+    matched = _score(claimed_title="Staff RN", recalled_title="staff RN")
+    assert (matched.title_status, matched.title_match, matched.score, matched.achievable) == ("match", True, 100, 100)
+    missed = _score(claimed_title="Staff RN", recalled_title="nurse technician")
+    assert (missed.title_status, missed.title_match, missed.score) == ("mismatch", False, 85)
+    unrecalled = _score(claimed_title="Staff RN", recalled_title=None)
+    assert unrecalled.title_status == "not_recalled"
+    assert "-20 could not recall dates or title" in unrecalled.reasons
+
+
+def test_desk_breakdown_shows_title_rule_not_applicable(live_call, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(llm, "extract_references_llm", lambda body: _as_the_live_model_read_it())
+    extract = llm.InterviewExtract(relationship_confirmed=True, supervisor_confirmed=True, recalled_title="staff RN", recalled_from="March 2024", recalled_to="October 2025")
+    with get_session() as session:
+        check, (chris, dana) = _refs(session, reply=LIVE_REPLY)
+        live_call(session, dana, [("bot", "What was her title?"), ("user", "She was a staff RN.")], extract)
+        check_id = check.check_id
+    html = TestClient(app).get(f"/checks/{check_id}").text
+    assert "title check not applicable: the candidate claimed no title (15 points excluded)" in html
+    assert "recalled title matches" not in html
+    with get_session() as session:
+        from app.workflow import _assemble_report
+
+        stored = session.get(Check, check_id)
+        refs = session.exec(select(Reference).where(Reference.check_id == check_id)).all()
+        row = next(row for row in _assemble_report(session, stored, SUNRISE, refs)["references"] if row["name"] == "Dana Cole")
+        assert (row["title_match"], row["title_check"]) == (None, "not applicable")
