@@ -26,6 +26,7 @@ def test_project_md_summarises_the_prd():
         assert heading in text
     assert "Next.js" in text
     assert "Real secrets go only in `.env`" in text
+    assert "every claim restates a quoted finding" in text
 
 
 def test_docs_hold_the_assignment_and_the_prd():

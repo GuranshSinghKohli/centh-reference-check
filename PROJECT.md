@@ -62,7 +62,7 @@ Stage rules:
 - **Interview:**
   - Order: disclosure and consent, then spell the reference's name, then spell the organization, then blind recall, then client questions.
   - Retries on no-answer, voicemail and early hang-up.
-- **Report:** redact protected information, keep findings with quotes, two-axis scores, a narrative of at most five factual sentences.
+- **Report:** redact protected information, keep findings with quotes, two-axis scores, a narrative of at most five factual sentences that uses the candidate's full name; every claim restates a quoted finding.
 - **ATS:** events in `ats.send_on` go through an outbox, with retries and a payload mapper per ATS type.
 
 ## Data model
