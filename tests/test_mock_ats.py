@@ -187,7 +187,7 @@ def test_reset_live_demo_clears_the_mock_ats(monkeypatch):
 
     monkeypatch.setattr(reset_live_demo.httpx, "post", lambda url, **kwargs: posted.append(url) or Response())
     monkeypatch.setenv("MOCK_ATS_URL", "http://127.0.0.1:8001")
-    assert reset_live_demo.main() == 0
+    assert reset_live_demo.clear_mock_ats() == 0
     assert posted == ["http://127.0.0.1:8001/ats/clear"]
 
 
@@ -199,7 +199,7 @@ def test_reset_live_demo_reports_an_unreachable_mock_ats(monkeypatch, capsys):
 
     monkeypatch.setattr(reset_live_demo.httpx, "post", refuse)
     monkeypatch.setenv("MOCK_ATS_URL", "")
-    assert reset_live_demo.main() == 1
+    assert reset_live_demo.clear_mock_ats() == 1
     assert "http://127.0.0.1:8001" in capsys.readouterr().out
 
 
