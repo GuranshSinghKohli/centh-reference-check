@@ -1,0 +1,177 @@
+[
+ {
+  "t_seconds": 1.769,
+  "speaker": "agent",
+  "text": "Hi. May I speak with Chris Hale? I'm an AI assistant from calling on behalf of Sunrise Staffing about a reference for Elena Park."
+ },
+ {
+  "t_seconds": 14.339,
+  "speaker": "agent",
+  "text": "Are you still there?"
+ },
+ {
+  "t_seconds": 16.14,
+  "speaker": "reference",
+  "text": "Yeah. I am here."
+ },
+ {
+  "t_seconds": 22.069001953125,
+  "speaker": "agent",
+  "text": "Thank you. This call is recorded. Is now a good time?"
+ },
+ {
+  "t_seconds": 26.52,
+  "speaker": "reference",
+  "text": "Yep. For sure."
+ },
+ {
+  "t_seconds": 30.189,
+  "speaker": "agent",
+  "text": "Could you please spell your first and last name?"
+ },
+ {
+  "t_seconds": 34.43,
+  "speaker": "reference",
+  "text": "This was DBS."
+ },
+ {
+  "t_seconds": 38.019,
+  "speaker": "agent",
+  "text": "So that's DBS. Correct?"
+ },
+ {
+  "t_seconds": 40.75,
+  "speaker": "reference",
+  "text": "No. I'll repeat myself. My first name is"
+ },
+ {
+  "t_seconds": 44.629,
+  "speaker": "agent",
+  "text": "Please go"
+ },
+ {
+  "t_seconds": 46.58,
+  "speaker": "reference",
+  "text": "d a n a space e o n e."
+ },
+ {
+  "t_seconds": 53.5590029296875,
+  "speaker": "agent",
+  "text": "So that's DAN a. Space e o n e. Correct?"
+ },
+ {
+  "t_seconds": 59.07000390625,
+  "speaker": "reference",
+  "text": "Yeah."
+ },
+ {
+  "t_seconds": 63.319,
+  "speaker": "agent",
+  "text": "Could you spell the name of the organization where you work together?"
+ },
+ {
+  "t_seconds": 67.22999609375,
+  "speaker": "reference",
+  "text": "It's Mercy General."
+ },
+ {
+  "t_seconds": 71.93900390625,
+  "speaker": "agent",
+  "text": "Could you please spell Mercy General?"
+ },
+ {
+  "t_seconds": 76.73,
+  "speaker": "reference",
+  "text": "M e r c y m e r a l."
+ },
+ {
+  "t_seconds": 80.639,
+  "speaker": "agent",
+  "text": "Please continue"
+ },
+ {
+  "t_seconds": 85.239,
+  "speaker": "agent",
+  "text": "So that's m e r c y m e r a l. Correct?"
+ },
+ {
+  "t_seconds": 90.4,
+  "speaker": "reference",
+  "text": "No. It's m e r c y space g e n r a l."
+ },
+ {
+  "t_seconds": 103.999,
+  "speaker": "agent",
+  "text": "So that's m e r c y space g e n r a l. Correct?"
+ },
+ {
+  "t_seconds": 110.56,
+  "speaker": "reference",
+  "text": "Sure."
+ },
+ {
+  "t_seconds": 113.119,
+  "speaker": "agent",
+  "text": "When did you work together? Please provide a month and year for the start and the end."
+ },
+ {
+  "t_seconds": 119.22,
+  "speaker": "reference",
+  "text": "Also, we worked at in in February 20 24. To November 20 25."
+ },
+ {
+  "t_seconds": 127.169,
+  "speaker": "agent",
+  "text": "Thank you. What was Elena Park's role while you worked together?"
+ },
+ {
+  "t_seconds": 131.90001000976562,
+  "speaker": "reference",
+  "text": "She was my supervisor."
+ },
+ {
+  "t_seconds": 137.629,
+  "speaker": "agent",
+  "text": "Did you supervise her, or did someone else?"
+ },
+ {
+  "t_seconds": 141.13,
+  "speaker": "reference",
+  "text": "I supervise her."
+ },
+ {
+  "t_seconds": 146.049,
+  "speaker": "agent",
+  "text": "How reliable was Elena Park with attendance, callouts, and showing up ready for a shift? Could you please give me 1 specific shift or week as an example?"
+ },
+ {
+  "t_seconds": 156.81001000976562,
+  "speaker": "reference",
+  "text": "Yeah. I think there was, like, on November 20 20 5. In the first month end of her onboarding. And there was an emergency case where she was very patient and the time took care of the preventive measures."
+ },
+ {
+  "t_seconds": 175.039,
+  "speaker": "agent",
+  "text": "Would you work with Elena Park again or rehire her into the same kind of role?"
+ },
+ {
+  "t_seconds": 180.0,
+  "speaker": "reference",
+  "text": "Absolutely. As we've had a"
+ },
+ {
+  "t_seconds": 184.2389899902344,
+  "speaker": "agent",
+  "text": "What should a hiring manager know about working with Elena Park day to day? Could you please share a concrete situation involving other staff or a supervisor?"
+ },
+ {
+  "t_seconds": 194.64,
+  "speaker": "reference",
+  "text": "Yeah. I think she's very easy to work with. And she is really helpful and professional in-depth. She's always disciplined in the worksheet and she knows her stuff as well."
+ },
+ {
+  "t_seconds": 211.36,
+  "speaker": "agent",
+  "text": "Goodbye."
+ }
+]

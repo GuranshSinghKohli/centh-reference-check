@@ -6,7 +6,7 @@ import re
 
 ASK_REFERENCE_NAME = re.compile(r"spell your (first and last |full )?name", re.I)
 ASK_ORGANIZATION = re.compile(r"spell the name of the (organization|organisation|hospital|facility|company)", re.I)
-AFFIRM = re.compile(r"\b(yes|yeah|yep|yup|correct|right|exactly|perfect|uh-huh|mm-hmm|that's it|you got it)\b", re.I)
+AFFIRM = re.compile(r"\b(yes|yeah|yep|yup|sure|correct|right|exactly|perfect|uh-huh|mm-hmm|that's it|you got it)\b", re.I)
 DENY = re.compile(r"^\W*(no|nope|not quite|actually)\b", re.I)
 
 # Letter names a transcriber may write out. Ambiguous ones ("you", "are", "see") only count next to other letters.
@@ -129,13 +129,16 @@ def _answer(transcript: list[dict], ask: re.Pattern, record: str | None) -> tupl
     name = None
     confirmed = False
     # Turns alternate: reference spells, agent reads back, reference confirms or corrects.
-    for index, (speaker, text) in enumerate(turns[:6]):
+    for index, (speaker, text) in enumerate(turns[:10]):
         if speaker != "reference":
             continue
         after_read_back = name is not None and index > 0 and turns[index - 1][0] == "agent"
         agrees = after_read_back and bool(AFFIRM.search(text)) and not DENY.search(text)
         words = _words_from_letters(text)
         if not words:
+            # "It's Mercy General" before the letters, or "No, I'll repeat it": the spelling is still to come.
+            if not agrees and (name is None or DENY.search(text)):
+                continue
             confirmed = agrees
             break
         spelled = letters_to_name(text, record)

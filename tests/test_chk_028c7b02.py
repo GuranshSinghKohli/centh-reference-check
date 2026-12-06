@@ -1,0 +1,69 @@
+"""Live check CHK-028C7B02: the tester answered Chris Hale's call as Dana Cole."""
+
+import json
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app import llm
+from app.db import get_session
+from app.main import app
+from app.models import CallAttempt, Check, Reference
+from app.voice.spelling import verify_identity
+from app.workflow import handle_vapi_event, start_call
+from tests.test_live_run_fixes import _references_scheduled, _report, saturday  # noqa: F401
+
+CHRIS_CALL = json.loads((Path(__file__).parent / "fixtures" / "chk_028c7b02_chris_call.json").read_text())
+
+
+def _messages(transcript):
+    return [("bot" if line["speaker"] == "agent" else "user", line["text"]) for line in transcript]
+
+
+def _scored(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr("app.workflow.detect_redactions", lambda transcript, allow_llm=True: [])
+    monkeypatch.setattr(llm, "extract_interview_llm", lambda transcript, ids: llm.InterviewExtract(relationship_confirmed=True))
+
+
+# ---- Spelling after a first reply with no letters ----
+
+
+def test_a_spelling_after_a_reply_without_letters_is_still_read():
+    identity = verify_identity(CHRIS_CALL, reference_name="Chris Hale", organization="Mercy General")
+    assert identity["reference_name"]["spelled"] == "D-A-N-A E-O-N-E"
+    assert identity["reference_name"]["status"] == "mismatch"
+    assert identity["organization"]["value"] == "Mercy General"
+    assert identity["organization"]["status"] == "confirmed"
+
+
+def test_a_refused_read_back_waits_for_the_corrected_spelling():
+    transcript = [
+        {"t_seconds": 0.0, "speaker": "agent", "text": "Could you please spell your first and last name?"},
+        {"t_seconds": 2.0, "speaker": "reference", "text": "Sure, it's Dana."},
+        {"t_seconds": 4.0, "speaker": "agent", "text": "Please go ahead."},
+        {"t_seconds": 6.0, "speaker": "reference", "text": "D a n a. C o l e."},
+        {"t_seconds": 8.0, "speaker": "agent", "text": "So that's D-A-N-A C-O-L-D, correct?"},
+        {"t_seconds": 10.0, "speaker": "reference", "text": "No, not quite."},
+        {"t_seconds": 12.0, "speaker": "agent", "text": "Please spell it again."},
+        {"t_seconds": 14.0, "speaker": "reference", "text": "C o l e."},
+        {"t_seconds": 16.0, "speaker": "agent", "text": "So that's D-A-N-A C-O-L-E, correct?"},
+        {"t_seconds": 18.0, "speaker": "reference", "text": "Yes."},
+    ]
+    item = verify_identity(transcript, reference_name="Dana Cole", organization=None)["reference_name"]
+    assert item["status"] == "confirmed" and item["spelled"] == "D-A-N-A C-O-L-E"
+
+
+def test_the_wrong_person_spelling_their_name_flags_the_check(saturday, monkeypatch):  # noqa: F811
+    _scored(monkeypatch)
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        start_call(session, chris.ref_id, force=True)
+        handle_vapi_event(session, _report("vapi-1", "assistant-ended-call", _messages(CHRIS_CALL)))
+        assert "identity_mismatch" in session.get(Check, chris.check_id).flags
+        identity = session.get(CallAttempt, 1).structured_answers["identity"]
+        assert identity["reference_name"]["status"] == "mismatch"
+        check_id = chris.check_id
+    body = TestClient(app).get(f"/api/checks/{check_id}").json()
+    assert "identity_mismatch" in body["check"]["flags"]
