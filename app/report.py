@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import os
+import re
 
 from app.guardrail import scrub_plain
 from app.display import display_text
 from app.names import foreign_names
 from app.models import Candidate
 from app.scoring import rollup
+
+MAX_NARRATIVE_SENTENCES = 5
 
 
 def quote_in_transcript(quote: str | None, transcript: list[dict]) -> bool:
@@ -49,12 +52,17 @@ def draft_narrative(candidate: Candidate, report: dict, allowed_names=()) -> str
 
         try:
             text = draft_narrative_llm(packet)
-            cleaned = display_text(scrub_plain(text))
+            cleaned = first_sentences(display_text(scrub_plain(text)) or "")
             if cleaned and cleaned != "[redacted]" and full_name in cleaned and not foreign_names(cleaned, allowed):
                 return cleaned
         except Exception:
             pass
-    return _local_narrative(candidate, report)
+    return first_sentences(_local_narrative(candidate, report))
+
+
+def first_sentences(text: str, limit: int = MAX_NARRATIVE_SENTENCES) -> str:
+    parts = [part for part in re.split(r"(?<=[.!?])\s+", text.strip()) if part]
+    return " ".join(parts[:limit])
 
 
 def _packet(candidate: Candidate, report: dict) -> str:
@@ -80,11 +88,11 @@ def _local_narrative(candidate: Candidate, report: dict) -> str:
     signal = report["candidate_signal"]
     bits = [
         f"{name} ({candidate.candidate_id}) finished reference checks with a {rec} recommendation.",
-        f"Source confidence is {source}, using the weakest required reference.",
-        f"The candidate signal is {signal}, using the weakest reference.",
+        f"Source confidence is {source} and the candidate signal is {signal}, each from the weakest reference.",
     ]
-    for reason in report.get("reasons") or []:
-        bits.append(reason + ".")
+    reasons = report.get("reasons") or []
+    if reasons:
+        bits.append("To review: " + "; ".join(reasons) + ".")
     count = len(report.get("findings") or [])
     if count:
         bits.append(f"The report keeps {count} findings, each tied to a transcript quote.")

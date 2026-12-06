@@ -187,7 +187,8 @@ def extract_interview_llm(transcript: list[dict], question_ids: list[str]) -> In
 
 def draft_narrative_llm(packet: str) -> str:
     return _parse(
-        "Write a short hiring-team narrative from the supplied findings only. "
+        "Write a hiring-team narrative of at most five factual sentences from the supplied findings only. "
+        "No opinions, filler, or advice. "
         "Refer to the candidate by the full name given after 'Candidate:', exactly as written. "
         "Do not name any other person or organization unless it appears after 'Reference:'. "
         "Do not change the recommendation or the scores. Do not mention health, "

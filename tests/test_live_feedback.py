@@ -246,6 +246,60 @@ def test_time_zone_acknowledgement_and_first_ask_are_plain_language():
     assert "For example: Dana Cole (my former supervisor) at Mercy General, Feb 2024 to Nov 2025" in first
 
 
+# ---- 5c. Narrative: full name, at most five factual sentences ----
+
+
+def _sentences(text):
+    import re
+
+    return [part for part in re.split(r"(?<=[.!?])\s+", text.strip()) if part]
+
+
+def _busy_report():
+    return {
+        "overall_recommendation": "review",
+        "source_confidence": "low",
+        "candidate_signal": "mixed",
+        "reasons": ["Dana Cole is a low-confidence source", "Chris Hale gave a concerning signal (reliability concern)", "a third reason"],
+        "findings": [{"claim": f"Claim {i}.", "t_seconds": float(i), "quote": "q"} for i in range(4)],
+        "redactions": [{"category": "medical", "t_seconds": 3.0}],
+        "references": [{"name": "Dana Cole", "organization": "Mercy General"}],
+    }
+
+
+def _priya():
+    from app.models import Candidate
+
+    return Candidate(candidate_id="CAN-1001", first_name="Priya", last_name="Shah")
+
+
+def test_local_narrative_uses_full_name_and_at_most_five_sentences():
+    from app.report import draft_narrative
+
+    text = draft_narrative(_priya(), _busy_report())
+    assert text.startswith("Priya Shah ")
+    assert len(_sentences(text)) <= 5
+    assert "Dana Cole is a low-confidence source" in text
+
+
+def test_model_narrative_is_trimmed_to_five_sentences(monkeypatch):
+    from app.report import draft_narrative
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    long = " ".join(["Priya Shah finished reference checks."] + [f"Fact number {i} came from Dana Cole." for i in range(1, 8)])
+    monkeypatch.setattr(llm, "draft_narrative_llm", lambda packet: long)
+    text = draft_narrative(_priya(), _busy_report(), {"Dana Cole"})
+    assert len(_sentences(text)) == 5
+    assert text.startswith("Priya Shah finished reference checks.")
+
+
+def test_narrative_prompt_asks_for_at_most_five_factual_sentences():
+    import inspect
+
+    source = inspect.getsource(llm.draft_narrative_llm)
+    assert "at most five" in source and "full name" in source
+
+
 # ---- 3. Title rule compares the recalled title with the candidate's own claim ----
 
 
