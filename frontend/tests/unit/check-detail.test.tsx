@@ -121,6 +121,14 @@ describe("check detail", () => {
     expect(calls.filter((call) => call.method === "POST").map((call) => call.path)).toEqual([`/api/checks/${ID}/cancel`]);
   });
 
+  it.each(["awaiting_references", "contacting_references", "scheduled", "interviewing", "needs_review"])("puts Cancel check in the page header while the check is %s", async (state) => {
+    setup(checkDetail({ check: { state, terminal: false, overall_recommendation: null } }));
+    const button = await screen.findByRole("button", { name: "Cancel check" });
+    const header = button.closest("header")!;
+    expect(header).not.toBeNull();
+    expect(within(header).getByRole("heading", { level: 1, name: "Priya Shah" })).toBeInTheDocument();
+  });
+
   it("hides cancel once the check is finished", async () => {
     setup();
     await screen.findByRole("heading", { name: "Priya Shah" });

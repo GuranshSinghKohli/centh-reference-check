@@ -1,7 +1,7 @@
 "use client";
 
 import { motion, useReducedMotion } from "framer-motion";
-import { Check, FileQuestion } from "lucide-react";
+import { Ban, Check, FileQuestion } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -273,7 +273,7 @@ function CancelCheck({ checkId, name }: { checkId: string; name: string }) {
     <AlertDialog>
       <AlertDialogTrigger asChild>
         <Button variant="outline" disabled={cancel.isPending}>
-          Cancel check
+          <Ban aria-hidden /> Cancel check
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
