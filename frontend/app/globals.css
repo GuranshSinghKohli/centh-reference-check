@@ -7,9 +7,9 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-plex-sans);
-  --font-mono: var(--font-plex-mono);
-  --font-heading: var(--font-plex-sans);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --font-heading: var(--font-geist-sans);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -39,8 +39,11 @@
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
+  --color-surface-2: var(--surface-2);
   --color-teal: var(--teal);
   --color-teal-soft: var(--teal-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
   --color-amber: var(--amber);
   --color-amber-soft: var(--amber-soft);
   --color-danger-soft: var(--danger-soft);
@@ -51,86 +54,121 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Neutral, faintly cool greys. Teal is the only accent; amber and red appear only for Review and concerns. */
+/*
+ * Faintly cool neutrals in three layers: background < card < surface-2.
+ * Teal is the only brand accent. Status hues carry meaning only:
+ * emerald = clear, amber = review, rose = failed or concerning.
+ */
 :root {
-  --background: oklch(0.985 0.002 220);
-  --foreground: oklch(0.23 0.012 235);
+  --background: oklch(0.982 0.003 220);
+  --foreground: oklch(0.22 0.014 240);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.23 0.012 235);
+  --card-foreground: oklch(0.22 0.014 240);
+  --surface-2: oklch(0.972 0.004 225);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.23 0.012 235);
-  --primary: oklch(0.5 0.085 192);
+  --popover-foreground: oklch(0.22 0.014 240);
+  --primary: oklch(0.5 0.09 200);
   --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.962 0.004 225);
-  --secondary-foreground: oklch(0.27 0.012 235);
-  --muted: oklch(0.962 0.004 225);
-  --muted-foreground: oklch(0.49 0.012 235);
-  --accent: oklch(0.955 0.014 192);
-  --accent-foreground: oklch(0.3 0.05 195);
-  --destructive: oklch(0.53 0.19 27);
-  --border: oklch(0.915 0.005 225);
-  --input: oklch(0.88 0.006 225);
-  --ring: oklch(0.55 0.085 192);
-  --teal: oklch(0.5 0.085 192);
-  --teal-soft: oklch(0.95 0.025 192);
+  --secondary: oklch(0.96 0.005 225);
+  --secondary-foreground: oklch(0.26 0.014 240);
+  --muted: oklch(0.96 0.005 225);
+  --muted-foreground: oklch(0.48 0.014 240);
+  --accent: oklch(0.955 0.016 200);
+  --accent-foreground: oklch(0.3 0.055 205);
+  --destructive: oklch(0.54 0.19 12);
+  --border: oklch(0.918 0.006 228);
+  --input: oklch(0.88 0.007 228);
+  --ring: oklch(0.56 0.09 200);
+  --teal: oklch(0.5 0.09 200);
+  --teal-soft: oklch(0.95 0.026 200);
+  --success: oklch(0.5 0.11 160);
+  --success-soft: oklch(0.955 0.035 162);
   --amber: oklch(0.52 0.12 65);
   --amber-soft: oklch(0.96 0.035 80);
-  --danger-soft: oklch(0.96 0.025 25);
-  --chart-1: oklch(0.55 0.085 192);
-  --chart-2: oklch(0.72 0.06 192);
-  --chart-3: oklch(0.6 0.015 235);
-  --chart-4: oklch(0.72 0.11 75);
-  --chart-5: oklch(0.6 0.16 27);
-  --radius: 0.5rem;
-  --sidebar: oklch(0.975 0.003 225);
-  --sidebar-foreground: oklch(0.3 0.012 235);
-  --sidebar-primary: oklch(0.5 0.085 192);
+  --danger-soft: oklch(0.96 0.022 12);
+  --chart-1: oklch(0.56 0.09 200);
+  --chart-2: oklch(0.74 0.065 200);
+  --chart-3: oklch(0.66 0.014 240);
+  --chart-4: oklch(0.74 0.12 72);
+  --chart-5: oklch(0.62 0.17 12);
+  --chart-success: oklch(0.62 0.12 160);
+  --radius: 0.625rem;
+  --sidebar: oklch(0.975 0.004 225);
+  --sidebar-foreground: oklch(0.3 0.014 240);
+  --sidebar-primary: oklch(0.5 0.09 200);
   --sidebar-primary-foreground: oklch(0.99 0 0);
-  --sidebar-accent: oklch(0.94 0.006 225);
-  --sidebar-accent-foreground: oklch(0.2 0.012 235);
-  --sidebar-border: oklch(0.915 0.005 225);
-  --sidebar-ring: oklch(0.55 0.085 192);
+  --sidebar-accent: oklch(0.94 0.007 225);
+  --sidebar-accent-foreground: oklch(0.2 0.014 240);
+  --sidebar-border: oklch(0.918 0.006 228);
+  --sidebar-ring: oklch(0.56 0.09 200);
+  --shadow-surface: 0 1px 2px oklch(0.25 0.02 240 / 5%), 0 4px 14px -8px oklch(0.25 0.02 240 / 10%);
+  --shadow-raised: 0 1px 2px oklch(0.25 0.02 240 / 6%), 0 10px 28px -12px oklch(0.25 0.03 240 / 18%);
+  --aurora-a: oklch(0.8 0.09 200 / 22%);
+  --aurora-b: oklch(0.85 0.07 165 / 16%);
+  --aurora-c: oklch(0.82 0.05 240 / 14%);
+  --dot: oklch(0.3 0.02 240 / 9%);
+  --shimmer: oklch(1 0 0 / 65%);
 }
 
 .dark {
-  --background: oklch(0.175 0.008 235);
-  --foreground: oklch(0.945 0.004 225);
-  --card: oklch(0.21 0.009 235);
-  --card-foreground: oklch(0.945 0.004 225);
-  --popover: oklch(0.21 0.009 235);
-  --popover-foreground: oklch(0.945 0.004 225);
-  --primary: oklch(0.74 0.095 188);
-  --primary-foreground: oklch(0.18 0.02 200);
-  --secondary: oklch(0.255 0.009 235);
-  --secondary-foreground: oklch(0.93 0.004 225);
-  --muted: oklch(0.255 0.009 235);
-  --muted-foreground: oklch(0.72 0.01 230);
-  --accent: oklch(0.28 0.03 195);
-  --accent-foreground: oklch(0.9 0.04 188);
-  --destructive: oklch(0.7 0.17 25);
-  --border: oklch(1 0 0 / 9%);
+  --background: oklch(0.165 0.01 245);
+  --foreground: oklch(0.945 0.005 225);
+  --card: oklch(0.198 0.011 245);
+  --card-foreground: oklch(0.945 0.005 225);
+  --surface-2: oklch(0.228 0.011 245);
+  --popover: oklch(0.215 0.011 245);
+  --popover-foreground: oklch(0.945 0.005 225);
+  --primary: oklch(0.76 0.1 195);
+  --primary-foreground: oklch(0.18 0.025 205);
+  --secondary: oklch(0.25 0.011 245);
+  --secondary-foreground: oklch(0.93 0.005 225);
+  --muted: oklch(0.25 0.011 245);
+  --muted-foreground: oklch(0.71 0.012 235);
+  --accent: oklch(0.27 0.032 205);
+  --accent-foreground: oklch(0.9 0.045 195);
+  --destructive: oklch(0.72 0.15 12);
+  --border: oklch(1 0 0 / 8.5%);
   --input: oklch(1 0 0 / 14%);
-  --ring: oklch(0.7 0.09 188);
-  --teal: oklch(0.76 0.095 188);
-  --teal-soft: oklch(0.3 0.04 195);
+  --ring: oklch(0.72 0.1 195);
+  --teal: oklch(0.78 0.1 195);
+  --teal-soft: oklch(0.29 0.042 205);
+  --success: oklch(0.79 0.13 160);
+  --success-soft: oklch(0.29 0.05 165);
   --amber: oklch(0.8 0.12 78);
   --amber-soft: oklch(0.3 0.05 70);
-  --danger-soft: oklch(0.3 0.06 25);
-  --chart-1: oklch(0.74 0.095 188);
-  --chart-2: oklch(0.55 0.06 192);
-  --chart-3: oklch(0.6 0.015 235);
-  --chart-4: oklch(0.78 0.11 78);
-  --chart-5: oklch(0.68 0.16 27);
-  --sidebar: oklch(0.195 0.008 235);
-  --sidebar-foreground: oklch(0.88 0.006 225);
-  --sidebar-primary: oklch(0.74 0.095 188);
-  --sidebar-primary-foreground: oklch(0.18 0.02 200);
-  --sidebar-accent: oklch(0.255 0.009 235);
-  --sidebar-accent-foreground: oklch(0.96 0.004 225);
-  --sidebar-border: oklch(1 0 0 / 8%);
-  --sidebar-ring: oklch(0.7 0.09 188);
+  --danger-soft: oklch(0.3 0.06 12);
+  --chart-1: oklch(0.74 0.1 195);
+  --chart-2: oklch(0.56 0.065 200);
+  --chart-3: oklch(0.55 0.014 240);
+  --chart-4: oklch(0.78 0.12 78);
+  --chart-5: oklch(0.68 0.16 12);
+  --chart-success: oklch(0.72 0.13 160);
+  --sidebar: oklch(0.182 0.01 245);
+  --sidebar-foreground: oklch(0.88 0.007 225);
+  --sidebar-primary: oklch(0.76 0.1 195);
+  --sidebar-primary-foreground: oklch(0.18 0.025 205);
+  --sidebar-accent: oklch(0.25 0.011 245);
+  --sidebar-accent-foreground: oklch(0.96 0.005 225);
+  --sidebar-border: oklch(1 0 0 / 7%);
+  --sidebar-ring: oklch(0.72 0.1 195);
+  --shadow-surface: inset 0 1px 0 oklch(1 0 0 / 3.5%), 0 1px 2px oklch(0 0 0 / 30%);
+  --shadow-raised: inset 0 1px 0 oklch(1 0 0 / 5%), 0 12px 32px -14px oklch(0 0 0 / 60%);
+  --aurora-a: oklch(0.55 0.09 200 / 15%);
+  --aurora-b: oklch(0.55 0.08 165 / 9%);
+  --aurora-c: oklch(0.5 0.07 250 / 11%);
+  --dot: oklch(1 0 0 / 5.5%);
+  --shimmer: oklch(1 0 0 / 5%);
+}
+
+@utility shadow-surface {
+  box-shadow: var(--shadow-surface);
+}
+
+@utility shadow-raised {
+  box-shadow: var(--shadow-raised);
 }
 
 @layer base {
@@ -147,7 +185,6 @@
   }
   body {
     @apply bg-background text-foreground;
-    font-feature-settings: "ss01";
   }
   ::selection {
     background: var(--teal-soft);
@@ -166,7 +203,86 @@
   h1, h2, h3 {
     text-wrap: balance;
   }
-  td, th, time, .tabular {
+  td, th, time, dd, .tabular {
     font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Ambient backdrop: slow aurora wash under a faint dot grid. Sits behind all content. */
+.fx-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+.fx-aurora {
+  position: absolute;
+  inset: -25% -15% auto;
+  height: 90vh;
+  background:
+    radial-gradient(38% 42% at 22% 30%, var(--aurora-a), transparent 70%),
+    radial-gradient(30% 36% at 78% 18%, var(--aurora-b), transparent 70%),
+    radial-gradient(34% 40% at 55% 62%, var(--aurora-c), transparent 72%);
+  will-change: transform;
+  animation: fx-aurora 48s ease-in-out infinite alternate;
+}
+.fx-dots {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(var(--dot) 1px, transparent 1.2px);
+  background-size: 22px 22px;
+  mask-image: radial-gradient(ellipse 85% 65% at 50% 0%, black 25%, transparent 78%);
+}
+@keyframes fx-aurora {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+  50% { transform: translate3d(4%, 3%, 0) rotate(4deg) scale(1.06); }
+  100% { transform: translate3d(-3%, 5%, 0) rotate(-3deg) scale(1.02); }
+}
+
+/* Route entrance. Fill mode is `backwards` so no transform lingers to break fixed or sticky children. */
+.fx-page {
+  animation: fx-page 220ms var(--ease-out-expo) backwards;
+}
+@keyframes fx-page {
+  from { opacity: 0; transform: translateY(4px); }
+}
+
+/* Staggered entrance; set --fx-i on each item (capped by the stagger() helper). */
+.fx-rise {
+  animation: fx-rise 360ms var(--ease-out-expo) backwards;
+  animation-delay: calc(var(--fx-i, 0) * 40ms + 60ms);
+}
+@keyframes fx-rise {
+  from { opacity: 0; transform: translateY(8px); }
+}
+
+/* Skeleton shimmer: a soft sweep across the muted block. */
+.fx-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+.fx-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, var(--shimmer), transparent);
+  animation: fx-shimmer 1.6s ease-in-out infinite;
+}
+@keyframes fx-shimmer {
+  to { transform: translateX(100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fx-aurora,
+  .fx-page,
+  .fx-rise,
+  .fx-shimmer::after {
+    animation: none;
+  }
+  .fx-shimmer::after {
+    display: none;
   }
 }

@@ -5,12 +5,13 @@ import Link from "next/link";
 import { useDeferredValue, useState } from "react";
 
 import { EmptyState, ErrorState } from "@/components/empty-state";
+import { stagger } from "@/components/fx/stagger";
+import { TableSkeleton } from "@/components/table-skeleton";
 import { PageHeader } from "@/components/page-header";
 import { Pill } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, type CandidateRow, type ClientSummary } from "@/lib/api";
 import { issueLabel, stateLabel } from "@/lib/format";
@@ -36,14 +37,10 @@ export function CandidatesPage() {
       {candidates.error ? (
         <ErrorState error={candidates.error} onRetry={() => candidates.refetch()} />
       ) : candidates.isPending ? (
-        <div className="space-y-2 rounded-xl border bg-card p-5" aria-busy="true" aria-label="Loading candidates">
-          {Array.from({ length: 6 }, (_, index) => (
-            <Skeleton key={index} className="h-10" />
-          ))}
-        </div>
+        <TableSkeleton label="Loading candidates" />
       ) : candidates.data.length === 0 ? (
         <EmptyState icon={Users} title="No candidates yet">
-          Import a client&apos;s workbook with the button above. Candidates and any problems with their records show up here.
+          Import a client&apos;s workbook with the button above to list its candidates.
         </EmptyState>
       ) : (
         <>
@@ -70,10 +67,10 @@ export function CandidatesPage() {
 function CandidatesTable({ rows, clients }: { rows: CandidateRow[]; clients: ClientSummary[] }) {
   const nameOf = (clientId: string) => clients.find((client) => client.client_id === clientId)?.display_name ?? clientId;
   return (
-    <div className="overflow-hidden rounded-xl border bg-card">
+    <div className="overflow-hidden rounded-xl border bg-card shadow-surface">
       <Table>
         <TableHeader>
-          <TableRow className="hover:bg-transparent">
+          <TableRow className="bg-surface-2 hover:bg-surface-2">
             <TableHead className="pl-5">Candidate</TableHead>
             <TableHead className="hidden xl:table-cell">Stage</TableHead>
             <TableHead className="hidden xl:table-cell">Contact</TableHead>
@@ -83,8 +80,8 @@ function CandidatesTable({ rows, clients }: { rows: CandidateRow[]; clients: Cli
           </TableRow>
         </TableHeader>
         <TableBody>
-          {rows.map((row) => (
-            <TableRow key={row.candidate_id} data-candidate={row.candidate_id}>
+          {rows.map((row, index) => (
+            <TableRow key={row.candidate_id} data-candidate={row.candidate_id} className="fx-rise" style={stagger(index)}>
               <TableCell className="py-3 pl-5 whitespace-normal">
                 <p className="font-medium">{row.full_name}</p>
                 <p className="text-xs text-muted-foreground">

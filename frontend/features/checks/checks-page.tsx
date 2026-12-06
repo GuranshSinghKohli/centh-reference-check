@@ -6,12 +6,13 @@ import { useRouter } from "next/navigation";
 import { useDeferredValue, useState } from "react";
 
 import { EmptyState, ErrorState } from "@/components/empty-state";
+import { stagger } from "@/components/fx/stagger";
 import { PageHeader } from "@/components/page-header";
 import { Pill, ResultBadge, SignalBadge, SourceBadge, StateBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
+import { TableSkeleton } from "@/components/table-skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { CheckRow } from "@/lib/api";
 import { duration, stateLabel } from "@/lib/format";
@@ -84,15 +85,15 @@ export function ChecksPage() {
       {checks.error ? (
         <ErrorState error={checks.error} onRetry={() => checks.refetch()} />
       ) : checks.isPending ? (
-        <TableSkeleton />
+        <TableSkeleton label="Loading checks" />
       ) : checks.data.length === 0 ? (
         filtered ? (
           <EmptyState icon={SearchX} title="No checks match" action={<Button variant="outline" onClick={clear}>Clear filters</Button>}>
-            Nothing matches these filters. Try a different name or state.
+            Try a different name, state or client.
           </EmptyState>
         ) : (
           <EmptyState icon={Inbox} title="No checks yet" action={<Button asChild><Link href="/candidates">Start a check</Link></Button>}>
-            Start a check from the candidate list and it will show up here.
+            Checks you start from the candidate list appear here.
           </EmptyState>
         )
       ) : (
@@ -105,10 +106,10 @@ export function ChecksPage() {
 function ChecksTable({ rows }: { rows: CheckRow[] }) {
   const router = useRouter();
   return (
-    <div className="overflow-hidden rounded-xl border bg-card">
+    <div className="overflow-hidden rounded-xl border bg-card shadow-surface">
       <Table>
         <TableHeader>
-          <TableRow className="hover:bg-transparent">
+          <TableRow className="bg-surface-2 hover:bg-surface-2">
             <TableHead className="pl-5">Candidate</TableHead>
             <TableHead>Client</TableHead>
             <TableHead>State</TableHead>
@@ -119,8 +120,8 @@ function ChecksTable({ rows }: { rows: CheckRow[] }) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {rows.map((row) => (
-            <TableRow key={row.check_id} className="cursor-pointer" onClick={() => router.push(`/checks/${row.check_id}`)}>
+          {rows.map((row, index) => (
+            <TableRow key={row.check_id} className="fx-rise cursor-pointer" style={stagger(index)} onClick={() => router.push(`/checks/${row.check_id}`)}>
               <TableCell className="py-3 pl-5">
                 <Link href={`/checks/${row.check_id}`} className="font-medium hover:underline" onClick={(event) => event.stopPropagation()}>
                   {row.candidate_name}
@@ -150,16 +151,6 @@ function ChecksTable({ rows }: { rows: CheckRow[] }) {
           ))}
         </TableBody>
       </Table>
-    </div>
-  );
-}
-
-function TableSkeleton() {
-  return (
-    <div className="space-y-2 rounded-xl border bg-card p-5" aria-busy="true" aria-label="Loading checks">
-      {Array.from({ length: 6 }, (_, index) => (
-        <Skeleton key={index} className="h-10" />
-      ))}
     </div>
   );
 }

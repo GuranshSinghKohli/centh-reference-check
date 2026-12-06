@@ -27,7 +27,7 @@ export function ReferenceCard({ reference: ref, terminal, windowOpen }: { refere
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
       aria-labelledby={`ref-${ref.ref_id}`}
-      className="rounded-xl border bg-card"
+      className="rounded-xl border bg-card shadow-surface"
     >
       <div className="flex flex-wrap items-start justify-between gap-3 p-5">
         <div className="min-w-0">
@@ -132,7 +132,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 }
 
 export function IdentityBadge({ label, field }: { label: string; field: IdentityField }) {
-  const tone = field.status === "confirmed" ? "teal" : field.status === "mismatch" ? "danger" : "amber";
+  const tone = field.status === "confirmed" ? "success" : field.status === "mismatch" ? "danger" : "amber";
   return (
     <Pill tone={tone}>
       {field.status === "confirmed" && <Check className="size-3" aria-hidden />}
@@ -146,7 +146,7 @@ function SpelledValue({ field, listed }: { field: IdentityField; listed: string 
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
       <span>{field.value || "—"}</span>
-      <span className={cn("text-xs", field.status === "confirmed" && "text-teal", field.status === "unconfirmed" && "font-medium text-amber", field.status === "mismatch" && "font-medium text-destructive")}>
+      <span className={cn("text-xs", field.status === "confirmed" && "text-success", field.status === "unconfirmed" && "font-medium text-amber", field.status === "mismatch" && "font-medium text-destructive")}>
         {field.status}
       </span>
       {field.spelled && (
@@ -220,7 +220,7 @@ function Breakdown({ assessment, name }: { assessment: Assessment; name: string 
               <tr key={rule.id} className="align-top">
                 <td className="w-6 py-1">
                   <Icon
-                    className={cn("mt-0.5 size-3.5", rule.status === "earned" && "text-teal", rule.status === "missed" && "text-muted-foreground", rule.status === "penalty" && "text-destructive", rule.status === "not_applicable" && "text-muted-foreground/60")}
+                    className={cn("mt-0.5 size-3.5", rule.status === "earned" && "text-success", rule.status === "missed" && "text-muted-foreground", rule.status === "penalty" && "text-destructive", rule.status === "not_applicable" && "text-muted-foreground/60")}
                     aria-label={humanize(rule.status)}
                   />
                 </td>
@@ -228,7 +228,7 @@ function Breakdown({ assessment, name }: { assessment: Assessment; name: string 
                   {rule.label}
                   {rule.note && <span className="block text-xs text-muted-foreground">{rule.note}</span>}
                 </th>
-                <td className={cn("py-1 text-right font-mono text-xs tabular whitespace-nowrap", rule.status === "earned" && "text-teal", rule.status === "penalty" && "text-destructive", rule.status !== "earned" && rule.status !== "penalty" && "text-muted-foreground")}>
+                <td className={cn("py-1 text-right font-mono text-xs tabular whitespace-nowrap", rule.status === "earned" && "text-success", rule.status === "penalty" && "text-destructive", rule.status !== "earned" && rule.status !== "penalty" && "text-muted-foreground")}>
                   {points(rule)}
                 </td>
               </tr>

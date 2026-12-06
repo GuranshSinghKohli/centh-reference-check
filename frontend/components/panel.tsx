@@ -1,11 +1,11 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 
 /** A titled surface. Pages compose these; they are never nested inside each other. */
-export function Panel({ title, description, action, children, className, id }: { title?: ReactNode; description?: ReactNode; action?: ReactNode; children: ReactNode; className?: string; id?: string }) {
+export function Panel({ title, description, action, children, className, id, style }: { title?: ReactNode; description?: ReactNode; action?: ReactNode; children: ReactNode; className?: string; id?: string; style?: CSSProperties }) {
   return (
-    <section aria-labelledby={title && id ? `${id}-title` : undefined} className={cn("rounded-xl border bg-card p-5", className)}>
+    <section aria-labelledby={title && id ? `${id}-title` : undefined} style={style} className={cn("rounded-xl border bg-card p-5 shadow-surface", className)}>
       {(title || action) && (
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>

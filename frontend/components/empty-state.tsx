@@ -1,12 +1,14 @@
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-export function EmptyState({ icon: Icon, title, children, action }: { icon: LucideIcon; title: string; children?: ReactNode; action?: ReactNode }) {
+import { EmptyIllustration } from "@/components/fx/empty-illustration";
+
+export function EmptyState({ icon, title, children, action }: { icon: LucideIcon; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center rounded-xl border border-dashed px-6 py-14 text-center">
-      <Icon className="size-6 text-muted-foreground" aria-hidden />
-      <h2 className="mt-4 text-base font-medium">{title}</h2>
-      {children && <p className="mt-1.5 max-w-sm text-sm text-muted-foreground">{children}</p>}
+    <div className="fx-rise flex flex-col items-center rounded-xl border border-dashed bg-card/60 px-6 py-12 text-center">
+      <EmptyIllustration icon={icon} />
+      <h2 className="mt-5 text-base font-medium">{title}</h2>
+      {children && <p className="mt-1 max-w-md text-sm text-muted-foreground">{children}</p>}
       {action && <div className="mt-5">{action}</div>}
     </div>
   );

@@ -4,6 +4,7 @@ import { Building2, ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { EmptyState, ErrorState } from "@/components/empty-state";
+import { stagger } from "@/components/fx/stagger";
 import { PageHeader } from "@/components/page-header";
 import { Pill } from "@/components/status";
 import { Button } from "@/components/ui/button";
@@ -62,7 +63,7 @@ export function ClientsPage() {
         </div>
       ) : data.length === 0 ? (
         <EmptyState icon={Building2} title="No clients configured">
-          Add a client config under clients/ and it will show up here.
+          Add a client config under clients/ to see its rules here.
         </EmptyState>
       ) : (
         <ClientGrid clients={data} />
@@ -75,17 +76,17 @@ function ClientGrid({ clients }: { clients: ClientSummary[] }) {
   const differs = new Set(RULES.filter((rule) => new Set(clients.map(rule.compare)).size > 1).map((rule) => rule.key));
   return (
     <div className="grid gap-6 lg:grid-cols-2">
-      {clients.map((client) => (
-        <ClientCard key={client.client_id} client={client} differs={differs} />
+      {clients.map((client, index) => (
+        <ClientCard key={client.client_id} client={client} differs={differs} index={index} />
       ))}
     </div>
   );
 }
 
-function ClientCard({ client, differs }: { client: ClientSummary; differs: Set<string> }) {
+function ClientCard({ client, differs, index }: { client: ClientSummary; differs: Set<string>; index: number }) {
   const importer = useAction(() => api.importClient(client.client_id));
   return (
-    <article aria-labelledby={`client-${client.client_id}`} className="flex flex-col rounded-xl border bg-card">
+    <article aria-labelledby={`client-${client.client_id}`} className="fx-rise flex flex-col rounded-xl border bg-card shadow-surface" style={stagger(index)}>
       <header className="flex items-start justify-between gap-3 p-5">
         <div>
           <h2 id={`client-${client.client_id}`} className="text-base font-semibold">

@@ -29,7 +29,7 @@ export function Evidence({ findings, redactions, unconfirmed, references }: { fi
               {findings.map((finding, index) => (
                 <li key={index} className="py-4 first:pt-0 last:pb-0">
                   <p className="text-sm font-medium">{finding.claim}</p>
-                  <blockquote className="mt-2 border-l-2 border-teal pl-3 text-sm text-foreground/90">&ldquo;{finding.quote}&rdquo;</blockquote>
+                  <blockquote className="mt-2 border-l border-teal/50 pl-3 text-sm text-foreground/90">&ldquo;{finding.quote}&rdquo;</blockquote>
                   <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-muted-foreground">
                     <span>{finding.ref_name || "Reference"}</span>
                     <span aria-hidden>·</span>
@@ -137,7 +137,7 @@ export function AtsUpdates({ updates, atsType, className }: { updates: AtsUpdate
               <Collapsible>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-sm font-medium">{humanize(update.event)}</span>
-                  <Pill tone={update.delivered ? "teal" : update.last_error ? "danger" : "quiet"}>{update.delivered ? "Delivered" : update.last_error ? "Failed" : "Pending"}</Pill>
+                  <Pill tone={update.delivered ? "success" : update.last_error ? "danger" : "quiet"}>{update.delivered ? "Delivered" : update.last_error ? "Failed" : "Pending"}</Pill>
                 </div>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   {localDateTime(update.created_at)} · {update.attempts} {update.attempts === 1 ? "attempt" : "attempts"}

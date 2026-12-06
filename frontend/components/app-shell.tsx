@@ -6,7 +6,9 @@ import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useSyncExternalStore, type ReactNode } from "react";
 
+import { AmbientBackdrop } from "@/components/fx/ambient-backdrop";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useMeta } from "@/lib/queries";
 import { cn } from "@/lib/utils";
@@ -26,8 +28,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() || "/";
   const meta = useMeta();
   return (
-    <div className="flex min-h-screen">
-      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar px-3 py-5 md:flex">
+    <div className="relative isolate flex min-h-screen">
+      <AmbientBackdrop />
+      <aside className="sticky top-0 z-10 hidden h-screen w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar px-3 py-5 md:flex">
         <Link href="/" className="mb-8 flex items-baseline gap-2 px-3">
           <span className="text-lg font-semibold tracking-tight text-foreground">Centh</span>
           <span className="text-sm text-muted-foreground">Reference checks</span>
@@ -41,8 +44,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                 href={href}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
-                  active ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground" : "text-sidebar-foreground hover:bg-sidebar-accent/60",
+                  "flex items-center gap-3 rounded-md border px-3 py-2 text-sm transition-colors duration-150",
+                  active ? "border-border bg-card font-medium text-sidebar-accent-foreground shadow-surface" : "border-transparent text-sidebar-foreground hover:bg-sidebar-accent/60",
                 )}
               >
                 <Icon className={cn("size-4", active ? "text-teal" : "text-muted-foreground")} aria-hidden />
@@ -54,7 +57,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             href={meta.data?.mock_ats_url ?? "http://127.0.0.1:8001"}
             target="_blank"
             rel="noreferrer"
-            className="mt-4 flex items-center gap-3 rounded-md px-3 py-2 text-sm text-sidebar-foreground transition-colors hover:bg-sidebar-accent/60"
+            className="mt-4 flex items-center gap-3 rounded-md border border-transparent px-3 py-2 text-sm text-sidebar-foreground transition-colors hover:bg-sidebar-accent/60"
           >
             <ExternalLink className="size-4 text-muted-foreground" aria-hidden />
             Mock ATS
@@ -67,8 +70,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           </a>
         </div>
       </aside>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b bg-background/90 px-4 backdrop-blur-sm md:px-8">
+      <div className="relative z-10 flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b bg-background/80 px-4 backdrop-blur-md md:px-8">
           <nav aria-label="Main" className="flex gap-1 md:hidden">
             {NAV.map(({ href, label }) => (
               <Link key={href} href={href} aria-current={isActive(pathname, href) ? "page" : undefined} className={cn("rounded-md px-2 py-1 text-sm", isActive(pathname, href) ? "bg-secondary font-medium" : "text-muted-foreground")}>
@@ -96,7 +99,7 @@ export function ModeBadge() {
       </span>
     );
   }
-  if (!meta.data) return <span className="h-7 w-24 animate-pulse rounded-full bg-muted" aria-hidden />;
+  if (!meta.data) return <Skeleton className="h-7 w-28 rounded-full" aria-hidden />;
   const live = meta.data.mode === "live";
   return (
     <Tooltip>

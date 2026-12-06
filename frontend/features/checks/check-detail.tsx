@@ -119,12 +119,12 @@ function ResultBlock({ data }: { data: CheckDetail }) {
     <div
       className={cn(
         "min-w-36 rounded-xl border px-5 py-3",
-        result === "clear" && "border-transparent bg-teal-soft",
-        result === "review" && "border-transparent bg-amber-soft",
+        result === "clear" && "border-success/20 bg-success-soft",
+        result === "review" && "border-amber/20 bg-amber-soft",
       )}
     >
       <p className="text-xs font-medium text-muted-foreground">Result</p>
-      <p className={cn("text-2xl font-semibold tracking-tight", result === "clear" && "text-teal", result === "review" && "text-amber", !result && "text-muted-foreground")}>{text}</p>
+      <p className={cn("text-2xl font-semibold tracking-tight", result === "clear" && "text-success", result === "review" && "text-amber", !result && "text-muted-foreground")}>{text}</p>
     </div>
   );
 }
@@ -139,13 +139,13 @@ function ScoresCard({ data }: { data: CheckDetail }) {
         Source is how far to trust the references; signal is what they said. The result is Review if any reference is a low source or a concerning signal, otherwise Clear.
       </p>
       <dl className="grid grid-cols-3 gap-px overflow-hidden rounded-lg border bg-border">
-        <Score label="Source" value={check.source_confidence ? humanize(check.source_confidence) : "—"} tone={check.source_confidence === "low" ? "amber" : check.source_confidence === "high" ? "teal" : undefined}>
+        <Score label="Source" value={check.source_confidence ? humanize(check.source_confidence) : "—"} tone={check.source_confidence === "low" ? "amber" : check.source_confidence === "high" ? "success" : undefined}>
           {weakest?.assessment ? `${weakest.assessment.source_percent}% of achievable (${weakest.assessment.source_score} of ${weakest.assessment.source_achievable})` : "Not scored yet"}
         </Score>
-        <Score label="Signal" value={check.candidate_signal ? humanize(check.candidate_signal) : "—"} tone={check.candidate_signal === "concerning" ? "danger" : check.candidate_signal === "positive" ? "teal" : undefined}>
+        <Score label="Signal" value={check.candidate_signal ? humanize(check.candidate_signal) : "—"} tone={check.candidate_signal === "concerning" ? "danger" : check.candidate_signal === "positive" ? "success" : undefined}>
           {assessed.length > 1 ? "From the weakest reference" : assessed.length ? "From the one scored reference" : "Not scored yet"}
         </Score>
-        <Score label="Result" value={check.overall_recommendation ? humanize(check.overall_recommendation) : "—"} tone={check.overall_recommendation === "review" ? "amber" : check.overall_recommendation === "clear" ? "teal" : undefined}>
+        <Score label="Result" value={check.overall_recommendation ? humanize(check.overall_recommendation) : "—"} tone={check.overall_recommendation === "review" ? "amber" : check.overall_recommendation === "clear" ? "success" : undefined}>
           {check.overall_recommendation ? (check.overall_recommendation === "review" ? "A person should look" : "Nothing to follow up") : "Waiting on the calls"}
         </Score>
       </dl>
@@ -170,11 +170,11 @@ function ScoresCard({ data }: { data: CheckDetail }) {
   );
 }
 
-function Score({ label, value, tone, children }: { label: string; value: string; tone?: "teal" | "amber" | "danger"; children: React.ReactNode }) {
+function Score({ label, value, tone, children }: { label: string; value: string; tone?: "success" | "amber" | "danger"; children: React.ReactNode }) {
   return (
     <div className="bg-card px-4 py-3">
       <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
-      <dd className={cn("mt-0.5 text-xl font-semibold", tone === "teal" && "text-teal", tone === "amber" && "text-amber", tone === "danger" && "text-destructive")}>{value}</dd>
+      <dd className={cn("mt-0.5 text-xl font-semibold tabular", tone === "success" && "text-success", tone === "amber" && "text-amber", tone === "danger" && "text-destructive")}>{value}</dd>
       <dd className="mt-0.5 text-xs text-muted-foreground">{children}</dd>
     </div>
   );
@@ -194,7 +194,7 @@ function ThisCheck({ data }: { data: CheckDetail }) {
         </Row>
         <Row label="Call window">
           {client.call_window} in {data.zone_name}
-          <span className={cn("ml-1.5", data.window_open ? "text-teal" : "text-muted-foreground")}>· {data.window_open ? "open now" : "closed now"}</span>
+          <span className={cn("ml-1.5", data.window_open ? "text-success" : "text-muted-foreground")}>· {data.window_open ? "open now" : "closed now"}</span>
         </Row>
       </dl>
       <p className="mt-4 border-t pt-3 text-xs text-muted-foreground">
