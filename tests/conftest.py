@@ -15,6 +15,9 @@ os.environ["DEMO_IGNORE_CALL_WINDOW"] = "0"
 os.environ["SPOKEN_COMPANY_NAME"] = ""
 os.environ["SHOW_ROUTING_CODES"] = ""
 os.environ["VAPI_VOICEMAIL_DETECTION"] = ""
+os.environ["FRONTEND_ORIGIN"] = ""
+os.environ["MOCK_ATS_URL"] = ""
+os.environ["DESK_URL"] = ""
 for _name in ("VAPI_WAIT_SECONDS", "VAPI_NO_PUNCTUATION_WAIT_SECONDS", "VAPI_SMART_ENDPOINTING", "VAPI_LIVEKIT_WAIT_FUNCTION"):
     os.environ[_name] = ""
 

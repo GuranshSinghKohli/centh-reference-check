@@ -49,6 +49,9 @@ CHECK_CODE = re.compile(r"check:(CHK-[0-9A-F]+)", re.I)
 REF_CODE = re.compile(r"ref:([A-Za-z0-9]+)", re.I)
 DECLINE = re.compile(r"\b(stop|decline|don't call|do not call|remove me|wrong number)\b", re.I)
 ACTIVE = {"contacted", "scheduled", "calling", "completed"}
+# Findings the engine adds itself when the reference's recall disagrees with the candidate's claim.
+DATES_MISMATCH_CLAIM = "Recalled dates do not overlap the dates the candidate claimed."
+TITLE_MISMATCH_CLAIM = "Recalled role does not match the title the candidate claimed."
 
 
 class DuplicateActiveCheck(Exception):
@@ -1025,14 +1028,14 @@ def _finalize(
             findings,
             clean,
             extract.recalled_from or extract.recalled_to or "",
-            "Recalled dates do not overlap the dates the candidate claimed.",
+            DATES_MISMATCH_CLAIM,
         )
     if source.title_match is False:
         _attach_finding(
             findings,
             clean,
             extract.recalled_title or "",
-            "Recalled role does not match the title the candidate claimed.",
+            TITLE_MISMATCH_CLAIM,
         )
     identity = verify_identity(clean, reference_name=ref.name, organization=ref.organization)
     allowed, near = _known_names(session, check, config, candidate)

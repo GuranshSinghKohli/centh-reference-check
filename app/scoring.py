@@ -23,6 +23,45 @@ class SourceScore:
     achievable: int = MAX_POINTS
 
 
+# (rule id, label, points, text score_source puts in a reason when the rule earns its points)
+RULES = [
+    ("relationship", "Relationship confirmed on the call", 20, "relationship confirmed"),
+    ("dates", "Recalled dates overlap the claim", 20, "recalled dates overlap"),
+    ("title", "Recalled title matches the claim", TITLE_POINTS, "recalled title matches"),
+    ("supervisor", "Supervisor confirmed on the call", 15, "supervisor confirmed"),
+    ("email_domain", "Work email domain matches the organization", 15, "work email domain matches"),
+    ("examples", "At least two concrete examples", 15, "at least two concrete examples"),
+]
+PENALTIES = [
+    ("recall", "Could not recall dates or title", -20, "could not recall"),
+    ("self_contact", "Reference contact matches the candidate", -40, "reference contact matches the candidate"),
+    ("ring", "Reference contact used across candidates", -30, "reference contact is used across candidates"),
+]
+MISSES = {"dates": "recalled dates do not overlap", "title": "recalled title does not match"}
+
+
+def score_breakdown(reasons: list[str]) -> list[dict]:
+    """Each rule's points earned out of possible, read back from the stored reasons."""
+    lowered = [reason.lower() for reason in reasons or []]
+
+    def said(text: str) -> str | None:
+        return next((reason for reason in lowered if text in reason), None)
+
+    rows = []
+    for rule_id, label, points, text in RULES:
+        if rule_id == "title" and said("title check not applicable"):
+            rows.append({"id": rule_id, "label": label, "possible": 0, "earned": 0, "status": "not_applicable", "note": "the candidate claimed no title"})
+        elif said(text):
+            rows.append({"id": rule_id, "label": label, "possible": points, "earned": points, "status": "earned", "note": None})
+        else:
+            miss = said(MISSES[rule_id]) if rule_id in MISSES else None
+            rows.append({"id": rule_id, "label": label, "possible": points, "earned": 0, "status": "missed", "note": miss})
+    for rule_id, label, points, text in PENALTIES:
+        if said(text):
+            rows.append({"id": rule_id, "label": label, "possible": 0, "earned": points, "status": "penalty", "note": None})
+    return rows
+
+
 def percent_of_achievable(score: int, achievable: int | None) -> int:
     """Rows scored before achievable points were stored count out of the full 100."""
     total = achievable or MAX_POINTS

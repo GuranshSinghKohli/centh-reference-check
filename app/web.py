@@ -103,8 +103,10 @@ def _call_summary(ref: Reference, attempts: list[CallAttempt], tz_name: str | No
         "outcome": outcome,
         "ended_reason": last.vapi_ended_reason or (last.ended_reason if last.status == "failed" else None),
         "started_at": _when(last.started_at, tz_name),
+        "started_at_utc": as_utc(last.started_at).isoformat(),
         "override": last.window_override,
         "next_retry": _when(retry, tz_name) if retry else None,
+        "next_retry_utc": as_utc(retry).isoformat() if retry else None,
         "attempts": len(attempts),
     }
 

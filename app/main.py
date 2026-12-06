@@ -8,7 +8,9 @@ from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
+from app.api import router as api_router
 from app.channels.sms import messaging_mode, test_phone
 from app.db import init_db
 from app.scheduler import start_scheduler, stop_scheduler
@@ -39,9 +41,21 @@ async def _lifespan(app: FastAPI):
         yield
 
 
+def frontend_origins() -> list[str]:
+    raw = os.getenv("FRONTEND_ORIGIN", "").strip() or "http://localhost:3000"
+    return [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
+
+
 def create_app() -> FastAPI:
     init_db()
     application = FastAPI(title="Centh Reference Check", lifespan=_lifespan)
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=frontend_origins(),
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"],
+    )
+    application.include_router(api_router)
     application.include_router(router)
     return application
 
