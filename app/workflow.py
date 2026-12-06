@@ -1310,6 +1310,7 @@ def _assemble_report(session: Session, check: Check, config: ClientConfig, refs:
                 "title_match": None if _reason_has(assessment.source_reasons, "title check not applicable") else _reason_has(assessment.source_reasons, "recalled title matches"),
                 "title_check": "not applicable" if _reason_has(assessment.source_reasons, "title check not applicable") else "applied",
                 "dates_overlap": _reason_has(assessment.source_reasons, "recalled dates overlap"),
+                "dates_mismatch": _reason_has(assessment.source_reasons, "recalled dates do not overlap"),
                 "reference_ring": _reason_has(assessment.source_reasons, "used across candidates"),
                 "relationship_confirmed": bool(attempt and attempt.relationship_confirmed),
                 "supervisor_confirmed": bool(attempt and attempt.supervisor_confirmed),
@@ -1329,6 +1330,11 @@ def _assemble_report(session: Session, check: Check, config: ClientConfig, refs:
     rule = signal_rule(rows, config.display_name, config.mixed_signal)
     if rule and config.mixed_signal == "review":
         reasons.append(rule.split(". ")[0])
+    if config.date_mismatch == "review":
+        for row in rows:
+            if row["dates_mismatch"]:
+                recommendation = "review"
+                reasons.append(f"{row['name']}'s recalled dates do not overlap the candidate's claim")
     candidate = _require_candidate(session, check.candidate_id)
     report = {
         "narrative": "",

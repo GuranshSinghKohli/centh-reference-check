@@ -105,6 +105,12 @@ def _dates_zero_of_twenty(check: Check, report: dict) -> tuple[str, str, bool]:
     return "Dana: dates 0/20, finding attached", actual, dates["earned"] == 0 and dates["possible"] == 20 and claim
 
 
+def _dates_reason(check: Check, report: dict) -> tuple[str, str, bool]:
+    wanted = "Dana Cole's recalled dates do not overlap the candidate's claim"
+    found = next((reason for reason in report["reasons"] if "recalled dates" in reason), "none")
+    return wanted, found, found == wanted and wanted in report["narrative"]
+
+
 STRONG = {"supervisor": True, "dates": "match", "role": "match", "email": "work", "examples": 2, "rehire": "yes"}
 
 SCENARIOS: list[Scenario] = [
@@ -160,7 +166,13 @@ SCENARIOS: list[Scenario] = [
         "Dana's dates do not overlap the candidate's claim.",
         Persona("Dana Cole", **(STRONG | {"dates": "mismatch"})),
         Persona("Chris Hale", **STRONG),
-        Expected("high", "positive", "clear", flags=frozenset({"dates_mismatch"}), extras=(("dates", _dates_zero_of_twenty),)),
+        Expected(
+            "high",
+            "positive",
+            "review",
+            flags=frozenset({"dates_mismatch"}),
+            extras=(("dates", _dates_zero_of_twenty), ("reason", _dates_reason)),
+        ),
     ),
 ]
 BY_NAME = {scenario.name: scenario for scenario in SCENARIOS}

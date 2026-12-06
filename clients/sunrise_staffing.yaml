@@ -43,3 +43,5 @@ confidence:
   medium_min: 40
 # What a mixed candidate signal (hesitant or generic, no red flag) does to the result: clear or review.
 mixed_signal: clear
+# What recalled dates that do not overlap the candidate's claim do: review (forces Review) or flag (flag only).
+date_mismatch: review

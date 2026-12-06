@@ -74,6 +74,7 @@ class ClientConfig(BaseModel):
     ats: AtsConfig
     confidence: ConfidenceThresholds = Field(default_factory=ConfidenceThresholds)
     mixed_signal: Literal["clear", "review"] = "clear"
+    date_mismatch: Literal["review", "flag"] = "review"
 
     @model_validator(mode="after")
     def unique_questions(self) -> "ClientConfig":
