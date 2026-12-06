@@ -67,3 +67,38 @@ def test_the_wrong_person_spelling_their_name_flags_the_check(saturday, monkeypa
         check_id = chris.check_id
     body = TestClient(app).get(f"/api/checks/{check_id}").json()
     assert "identity_mismatch" in body["check"]["flags"]
+
+
+# ---- Hanging up after the last answer ----
+
+BEFORE_GOODBYE = CHRIS_CALL[:-1]
+
+
+def test_a_complete_last_answer_counts_even_if_the_agent_never_moved_on():
+    from app.client_config import load_client
+    from app.voice.progress import interview_progress
+
+    progress = interview_progress(BEFORE_GOODBYE, load_client("sunrise_staffing"), reference_name="Chris Hale", organization="Mercy General")
+    assert progress["remaining"] == []
+
+
+def test_a_last_answer_that_stops_mid_sentence_is_still_unanswered():
+    from app.client_config import load_client
+    from app.voice.progress import interview_progress
+
+    cut = [*BEFORE_GOODBYE[:-1], {**BEFORE_GOODBYE[-1], "text": "Yeah. I think she's very easy to work with, and"}]
+    progress = interview_progress(cut, load_client("sunrise_staffing"), reference_name="Chris Hale", organization="Mercy General")
+    assert progress["remaining"] == ["working_style"]
+
+
+def test_hanging_up_after_every_question_was_answered_completes_the_reference(saturday, monkeypatch):  # noqa: F811
+    _scored(monkeypatch)
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        start_call(session, chris.ref_id, force=True)
+        handle_vapi_event(session, _report("vapi-1", "customer-ended-call", _messages(BEFORE_GOODBYE)))
+        assert session.get(CallAttempt, 1).status == "completed"
+        assert session.get(Reference, chris.ref_id).status == "completed"
+        start_call(session, dana.ref_id, force=True)
+    assert saturday[-1]["reference_name"] == "Dana Cole" and saturday[-1]["resume"] is None

@@ -10,6 +10,7 @@ from app.voice.spelling import ASK_ORGANIZATION, ASK_REFERENCE_NAME, verify_iden
 
 STALL = re.compile(r"\b(moment|a second|a sec|hold on|let me think|give me a)\b|^\W*(um+|uh+|hmm+)\W*$", re.I)
 NOT_MOVING_ON = re.compile(r"take your time|are you still there|could you repeat|say that again", re.I)
+MID_SENTENCE = re.compile(r"\b(and|so|but|or|because|like|um+|uh+|the|a|an|to|of|with)\W*$", re.I)
 MATCH_SHARE = 0.7
 
 
@@ -33,6 +34,12 @@ def _asks(agent_text: str, question: str) -> bool:
     return False
 
 
+def _complete(answer: str) -> bool:
+    """The transcriber ends a finished sentence with punctuation; a cut-off answer trails off."""
+    text = answer.strip()
+    return bool(re.search(r"[.!?]$", text)) and not MID_SENTENCE.search(text.rstrip(".!?"))
+
+
 def answered_questions(transcript: list[dict], texts: dict[str, str]) -> list[str]:
     asked: list[tuple[int, str]] = []
     for index, line in enumerate(transcript):
@@ -49,12 +56,16 @@ def answered_questions(transcript: list[dict], texts: dict[str, str]) -> list[st
     for position, (index, qid) in enumerate(asked):
         end = asked[position + 1][0] if position + 1 < len(asked) else len(transcript)
         replied = moved_on = False
+        last_reply = ""
         for line in transcript[index + 1 : end]:
             if line["speaker"] == "reference" and not STALL.search(line["text"]):
                 replied = True
+                last_reply = line["text"]
             elif line["speaker"] == "agent" and replied and not NOT_MOVING_ON.search(line["text"]):
                 moved_on = True
-        if replied and (moved_on or position + 1 < len(asked)) and qid not in answered:
+        # The last question asked: a full answer counts even if they hung up before the agent went on.
+        finished = position + 1 == len(asked) and replied and _complete(last_reply)
+        if replied and (moved_on or finished or position + 1 < len(asked)) and qid not in answered:
             answered.append(qid)
     return answered
 
