@@ -16,6 +16,36 @@ uvicorn app.main:app --port 8000
 
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000) for the desk and [http://127.0.0.1:8001](http://127.0.0.1:8001) for the ATS inbox.
 
+### Dashboard (Next.js)
+
+The dashboard in `frontend/` reads the same backend through its JSON API (`/api/...`). The Jinja desk above keeps working as a fallback.
+
+```bash
+# terminal 1: backend (from the repo root)
+uvicorn app.main:app --port 8000
+
+# terminal 2: dashboard
+cd frontend
+npm install
+cp .env.example .env.local   # NEXT_PUBLIC_API_BASE, default http://127.0.0.1:8000
+npm run dev                  # http://localhost:3000
+```
+
+The backend allows the dashboard origin through `FRONTEND_ORIGIN` (default `http://localhost:3000`; comma-separate several). The top bar shows whether the backend is in simulated or live mode.
+
+Tests:
+
+```bash
+pytest -q                     # backend, repo root
+cd frontend
+npm test                      # Vitest + Testing Library; fetch is mocked
+npm run typecheck && npm run lint
+npx playwright install chromium   # once
+npm run e2e                   # Playwright smoke
+```
+
+`npm run e2e` rebuilds the demo database with `scripts/demo.py`, then starts a simulated backend on port 8010 and the dashboard on 3010, so a running desk on 8000/8001 is never touched. Nothing reaches Twilio, Vapi, or OpenAI.
+
 `MESSAGING_MODE=simulated` stores SMS and interviews locally. Live mode sends SMS through Twilio and places the call through Vapi, still to `TEST_PHONE`. Set `OPENAI_API_KEY` and `OPENAI_MODEL` for live extraction. Scoring stays in code either way.
 
 ## Live mode
