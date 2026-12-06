@@ -267,7 +267,8 @@ def live_call(ref_id: str):
         # An operator override: skips the call window and the scheduled time.
         attempt = start_call(session, ref_id, force=True)
         if attempt is None:
-            notice = "No call placed"
+            check = session.get(Check, check_id)
+            notice = f"No call placed: the check is {check.state.replace('_', ' ') if check else 'missing'}"
         elif attempt.status == "failed":
             notice = f"Vapi call failed: {attempt.ended_reason}"
         else:

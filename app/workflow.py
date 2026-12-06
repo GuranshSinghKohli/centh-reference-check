@@ -32,7 +32,7 @@ from app.normalize import (
 )
 from app.report import draft_narrative, keep_findings, quote_in_transcript, recommendation_reasons
 from app.samples import sample_reply
-from app.scheduling import next_window_open, slot_for_reply, within_window, zone
+from app.scheduling import demo_ignores_call_window, next_window_open, slot_for_reply, within_call_hours, within_window, zone
 from app.scoring import rollup, score_signal, score_source
 from app.states import TERMINAL, open_check, record_event, transition
 from app.voice.simulate import build as build_simulation
@@ -282,9 +282,10 @@ def start_call(session: Session, ref_id: str, *, force: bool = False, simulate: 
     candidate = _require_candidate(session, check.candidate_id)
     if ref.status == "calling":
         existing = _open_attempt(session, ref.ref_id)
-        if commit:
-            session.commit()
-        return existing
+        if existing is not None or not force:
+            if commit:
+                session.commit()
+            return existing
     if ref.status not in {"scheduled", "contacted"} and not force:
         if commit:
             session.commit()
@@ -293,13 +294,21 @@ def start_call(session: Session, ref_id: str, *, force: bool = False, simulate: 
         if commit:
             session.commit()
         return None
-    if not force and not within_window(now(), effective_zone(candidate, ref), config.call_window):
-        if ref.scheduled_at and ref.scheduled_at <= now():
-            ref.scheduled_at = slot_for_reply("now", effective_zone(candidate, ref), config.call_window, now())[0]
-            session.add(ref)
-        if commit:
-            session.commit()
-        return None
+    override = None
+    if not within_call_hours(now(), effective_zone(candidate, ref), config.call_window):
+        if force:
+            override = "operator"
+        elif ref.window_override == "operator":
+            override = "operator"
+        elif demo_ignores_call_window():
+            override = "demo"
+        else:
+            if ref.scheduled_at and ref.scheduled_at <= now():
+                ref.scheduled_at = slot_for_reply("now", effective_zone(candidate, ref), config.call_window, now())[0]
+                session.add(ref)
+            if commit:
+                session.commit()
+            return None
     live = not simulate and os.getenv("MESSAGING_MODE") == "live"
     if live and not force and _live_call_in_progress(session):
         if commit:
@@ -307,17 +316,28 @@ def start_call(session: Session, ref_id: str, *, force: bool = False, simulate: 
         return None
     if check.state == "scheduled":
         transition(session, check, "interviewing", "call_started")
+    elif force and check.state == "needs_review":
+        transition(session, check, "interviewing", "operator_call")
+    elif force and check.state == "contacting_references":
+        transition(session, check, "scheduled", "operator_call")
+        transition(session, check, "interviewing", "operator_call")
     elif check.state != "interviewing":
         if commit:
             session.commit()
         return None
-    attempt = CallAttempt(ref_id=ref.ref_id, status="in_progress", started_at=now())
+    attempt = CallAttempt(ref_id=ref.ref_id, status="in_progress", started_at=now(), window_override=override)
     session.add(attempt)
     session.flush()
     ref.status = "calling"
     ref.call_attempts += 1
+    ref.window_override = override if override == "operator" else None
     session.add(ref)
-    record_event(session, check.check_id, "call_started", {"ref_id": ref.ref_id, "attempt_id": attempt.id})
+    record_event(
+        session,
+        check.check_id,
+        "call_started",
+        {"ref_id": ref.ref_id, "attempt_id": attempt.id, "forced": force, "window_override": override},
+    )
     if live:
         try:
             attempt.vapi_call_id = place_call(
@@ -371,6 +391,7 @@ def handle_vapi_event(session: Session, payload: dict) -> None:
     config = load_client(check.client_id)
     candidate = _require_candidate(session, check.candidate_id)
     attempt.vapi_call_id = attempt.vapi_call_id or parsed["vapi_call_id"]
+    attempt.vapi_ended_reason = parsed["vapi_ended_reason"]
     if parsed["outcome"] != "completed":
         record_event(
             session,
@@ -406,6 +427,11 @@ def _review_unscored_call(session: Session, check: Check, config: ClientConfig, 
     attempt.ended_reason = reason
     attempt.ended_at = now()
     session.add(attempt)
+    ref = _require_ref(session, attempt.ref_id)
+    if ref.status == "calling":
+        ref.status = "completed"
+        ref.window_override = None
+        session.add(ref)
     _to_review(session, check, config, reason)
 
 
@@ -969,6 +995,7 @@ def _finalize(
     )
     session.add(assessment)
     ref.status = "completed"
+    ref.window_override = None
     session.add(ref)
     for item in redactions:
         record_event(
@@ -1091,14 +1118,21 @@ def _fail_call(session: Session, check: Check, ref: Reference, config: ClientCon
         ref.status = "scheduled"
         tz_name = effective_zone(candidate, ref)
         when = now() + retry_delay(config)
-        if not within_window(when, tz_name, config.call_window):
+        if not attempt.window_override and not within_window(when, tz_name, config.call_window):
             when = next_window_open(when, tz_name, config.call_window)
         ref.scheduled_at = when
         session.add(ref)
+        record_event(
+            session,
+            check.check_id,
+            "call_retry_scheduled",
+            {"ref_id": ref.ref_id, "attempt_id": attempt.id, "at": when.isoformat(), "reason": reason, "window_override": attempt.window_override},
+        )
         if check.state == "interviewing":
             transition(session, check, "scheduled", "retry_call")
         return
     ref.status = "unreachable"
+    ref.window_override = None
     session.add(ref)
     _ensure_coverage(session, check, config, candidate)
 

@@ -85,6 +85,8 @@ class Reference(SQLModel, table=True):
     scheduled_at: Optional[datetime] = None
     contact_attempts: int = 0
     call_attempts: int = 0
+    # "operator" after a manual call outside the window, so its no-answer retries may also ring outside it.
+    window_override: Optional[str] = None
 
 
 class Message(SQLModel, table=True):
@@ -113,6 +115,9 @@ class CallAttempt(SQLModel, table=True):
     started_at: datetime = Field(default_factory=now)
     ended_at: Optional[datetime] = None
     ended_reason: Optional[str] = None
+    vapi_ended_reason: Optional[str] = None
+    # Why this call rang outside the client's call window: "operator" or "demo". None when inside it.
+    window_override: Optional[str] = None
     transcript: Optional[list] = Field(default=None, sa_column=Column(JSON))
     structured_answers: Optional[dict] = Field(default=None, sa_column=Column(JSON))
     recalled_title: Optional[str] = None

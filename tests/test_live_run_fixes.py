@@ -47,3 +47,188 @@ def test_interview_answers_still_accept_a_question_to_answer_mapping():
     extract = llm.InterviewExtract(answers={"rehire": "Yes"})
     assert extract.answer_map() == {"rehire": "Yes"}
     assert llm.InterviewExtract(answers=[{"question_id": "rehire", "answer": "Yes"}]).answer_map() == {"rehire": "Yes"}
+
+
+# ---- Live-call helpers ----
+
+
+@pytest.fixture
+def saturday(monkeypatch):
+    monkeypatch.setenv("REFCHECK_NOW", SATURDAY_EVENING)
+    monkeypatch.setenv("RETRY_DELAY_SECONDS", "30")
+    placed: list[dict] = []
+
+    def fake_place_call(**kwargs):
+        placed.append(kwargs)
+        return f"vapi-{len(placed)}"
+
+    monkeypatch.setattr("app.workflow.place_call", fake_place_call)
+    return placed
+
+
+def _references_scheduled(session):
+    """Collect references in simulated mode (no SMS leaves), then switch to live calling."""
+    import_workbook(session, "sunrise_staffing", only={"CAN-1001"})
+    check = session.exec(select(Check).where(Check.candidate_id == "CAN-1001")).one()
+    handle_candidate_message(session, check.check_id, sample_reply(load_client("sunrise_staffing"), "CAN-1001"))
+    for ref in session.exec(select(Reference).where(Reference.check_id == check.check_id)).all():
+        handle_reference_message(session, ref.ref_id, "I'm free now")
+    return session.exec(select(Reference).where(Reference.check_id == check.check_id).order_by(Reference.name)).all()
+
+
+def _report(call_id: str, ended_reason: str, messages: list[tuple[str, str]] | None = None) -> dict:
+    artifact = [{"role": role, "message": text, "secondsFromStart": float(i * 3)} for i, (role, text) in enumerate(messages or [])]
+    return {"message": {"type": "end-of-call-report", "endedReason": ended_reason, "call": {"id": call_id}, "artifact": {"messages": artifact}}}
+
+
+def _events(session, check_id, kind):
+    return [e.payload for e in session.exec(select(Event).where(Event.check_id == check_id, Event.type == kind).order_by(Event.id)).all()]
+
+
+# ---- 1. Operator override outside the call window ----
+
+
+def test_manual_call_outside_the_window_is_recorded_as_an_operator_override(saturday, monkeypatch):
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        attempt = start_call(session, dana.ref_id, force=True)
+        assert attempt is not None and attempt.window_override == "operator"
+        assert _events(session, dana.check_id, "call_started")[-1]["window_override"] == "operator"
+
+
+def test_no_answer_after_an_operator_override_retries_outside_the_window(saturday, monkeypatch):
+    from datetime import datetime
+
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        start_call(session, dana.ref_id, force=True)
+        handle_vapi_event(session, _report("vapi-1", "customer-did-not-answer"))
+        ref = session.get(Reference, dana.ref_id)
+        assert ref.status == "scheduled"
+        assert ref.scheduled_at.replace(tzinfo=None) == datetime.fromisoformat(THIRTY_SECONDS_LATER).replace(tzinfo=None)
+        retry = _events(session, dana.check_id, "call_retry_scheduled")[-1]
+        assert retry["at"] == THIRTY_SECONDS_LATER and retry["window_override"] == "operator"
+
+    monkeypatch.setenv("REFCHECK_NOW", THIRTY_SECONDS_LATER)
+    with get_session() as session:
+        run_due(session)
+        attempts = session.exec(select(CallAttempt).where(CallAttempt.ref_id == dana.ref_id).order_by(CallAttempt.id)).all()
+        assert [a.window_override for a in attempts] == ["operator", "operator"]
+        assert attempts[-1].status == "in_progress"
+    assert len(saturday) == 2
+
+
+def test_scheduled_retries_without_an_override_still_wait_for_the_window(saturday, monkeypatch):
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        dana_row = session.get(Reference, dana.ref_id)
+        dana_row.scheduled_at = None
+        session.add(dana_row)
+        session.commit()
+        assert start_call(session, dana.ref_id) is None
+    assert saturday == []
+
+
+def test_operator_can_call_a_reference_after_the_check_went_to_review(saturday, monkeypatch):
+    from app.states import transition
+
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        check = session.get(Check, chris.check_id)
+        transition(session, check, "needs_review", "llm_unavailable")
+        session.commit()
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        attempt = start_call(session, chris.ref_id, force=True)
+        assert attempt is not None
+        assert session.get(Check, chris.check_id).state == "interviewing"
+        assert _events(session, chris.check_id, "state_changed")[-1]["reason"] == "operator_call"
+
+
+def test_an_unscored_call_does_not_leave_the_reference_stuck_calling(saturday, monkeypatch):
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        start_call(session, dana.ref_id, force=True)
+        handle_vapi_event(session, _report("vapi-1", "assistant-ended-call", [("bot", "Hi Dana."), ("user", "Yes, I supervised her.")]))
+        assert session.get(CallAttempt, 1).ended_reason == "missing_openai_key"
+        assert session.get(Reference, dana.ref_id).status != "calling"
+        assert start_call(session, dana.ref_id, force=True) is not None
+
+
+def test_a_stale_calling_status_without_an_open_attempt_does_not_block_a_manual_call(saturday, monkeypatch):
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        row = session.get(Reference, dana.ref_id)
+        row.status = "calling"
+        session.add(row)
+        session.commit()
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        assert start_call(session, dana.ref_id, force=True) is not None
+    assert len(saturday) == 1
+
+
+def test_desk_explains_why_no_call_was_placed(saturday, monkeypatch):
+    from app.states import transition
+
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        ref_id = chris.ref_id
+        transition(session, session.get(Check, chris.check_id), "cancelled", "test")
+        session.commit()
+    monkeypatch.setenv("MESSAGING_MODE", "live")
+    response = TestClient(app).post(f"/references/{ref_id}/call", follow_redirects=False)
+    assert "check+is+cancelled" in response.headers["location"] or "check%20is%20cancelled" in response.headers["location"]
+
+
+# ---- 2. DEMO_IGNORE_CALL_WINDOW ----
+
+
+def test_demo_mode_ignores_the_call_window(saturday, monkeypatch):
+    monkeypatch.setenv("DEMO_IGNORE_CALL_WINDOW", "1")
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        assert _events(session, dana.check_id, "call_scheduled")[-1]["reason"] == "call_me_now"
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        monkeypatch.setenv("REFCHECK_NOW", "2026-12-06T01:05:00+00:00")
+        run_due(session)
+        attempt = session.exec(select(CallAttempt)).first()
+        assert attempt.window_override == "demo"
+        assert _events(session, dana.check_id, "call_started")[-1]["window_override"] == "demo"
+
+
+def test_call_window_applies_when_demo_mode_is_off(saturday, monkeypatch):
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        assert _events(session, dana.check_id, "call_scheduled")[-1]["reason"] == "next_window"
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        monkeypatch.setenv("REFCHECK_NOW", "2026-12-06T01:05:00+00:00")
+        run_due(session)
+        assert session.exec(select(CallAttempt)).first() is None
+
+
+# ---- Schema upgrades keep an existing database ----
+
+
+def test_init_db_adds_new_nullable_columns_to_an_existing_database(tmp_path):
+    import sqlite3
+
+    from app import db
+
+    path = tmp_path / "old.db"
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE call_attempts (id INTEGER PRIMARY KEY, ref_id VARCHAR NOT NULL, status VARCHAR NOT NULL, started_at DATETIME NOT NULL)")
+        conn.execute("INSERT INTO call_attempts VALUES (1, 'r1', 'completed', '2026-12-06 00:00:00')")
+    saved = db.engine
+    db.engine = None
+    try:
+        db.init_db(f"sqlite:///{path}")
+        db.engine.dispose()
+    finally:
+        db.engine = saved
+    with sqlite3.connect(path) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(call_attempts)")}
+        assert {"window_override", "vapi_ended_reason", "vapi_call_id"} <= columns
+        assert conn.execute("SELECT ref_id FROM call_attempts").fetchall() == [("r1",)]

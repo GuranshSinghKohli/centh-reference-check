@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -28,7 +29,16 @@ def zone(name: str | None) -> ZoneInfo:
         return ZoneInfo("America/New_York")
 
 
+def demo_ignores_call_window() -> bool:
+    return os.getenv("DEMO_IGNORE_CALL_WINDOW") == "1"
+
+
 def within_window(moment: datetime, tz_name: str | None, window: CallWindow) -> bool:
+    return demo_ignores_call_window() or within_call_hours(moment, tz_name, window)
+
+
+def within_call_hours(moment: datetime, tz_name: str | None, window: CallWindow) -> bool:
+    """The client's real window, ignoring demo mode. Use this to record overrides."""
     local = as_utc(moment).astimezone(zone(tz_name))
     if window.weekdays_only and local.weekday() >= 5:
         return False
