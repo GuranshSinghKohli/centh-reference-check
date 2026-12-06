@@ -54,6 +54,26 @@ flowchart LR
 
 The model only extracts and drafts. Deterministic code validates every model output, compares answers with claims, scores, and decides.
 
+## What we store and why
+
+One SQLite database (`app/models.py`):
+
+| Table | Holds | Used for |
+|---|---|---|
+| `candidates` | Workbook row keyed by `candidate_id`: name, phone, email, role, stage, time zone and its source, import issues | Eligibility, duplicate-name handling, quirk flags on the Candidates page |
+| `checks` | One check per candidate and client: state and reason, flags, the three outcomes, the assembled report | The state machine, the dashboard, metrics on the Overview |
+| `references` | What the candidate gave (name, phone, email, organization, claimed title and dates), status, booked time, attempt counts, window override | Scheduling and retries, blind comparison with the claim, ring detection (the same phone or email across candidates) |
+| `call_attempts` | Every call: Vapi call id, outcome, the scrubbed transcript, the structured answers, identity and recalled facts | Interrupted-call resume, the evidence behind each finding, re-score |
+| `reference_assessments` | Each score: points and reasons, signal and reasons, quoted findings, redactions (category and timestamp only) | The score breakdown and report; a re-score adds a row, so earlier scores stay |
+| `events` | Append-only log of every state change, message, call, redaction, override and re-score | Audit trail, the check timeline, metrics |
+| `ats_outbox` | Every ATS payload with delivered flag, attempts and last error | Retried delivery; a re-score adds an `"update": true` payload |
+| `messages` | Every SMS and email in and out, with the address it went to and the one intended | Conversation view, routing replies, the test-phone redirect audit |
+
+What we deliberately don't store:
+- **No audio.** Only transcripts.
+- **No protected information.** Volunteered health, family, religion and similar details are redacted from the transcript and report; only the category and timestamp are kept.
+- **Raw Vapi payloads stay local.** End-of-call payloads go to `data/vapi_payloads/` (git-ignored) for audit and re-score, because the stored transcript is already redacted. Production would keep them in restricted storage under a retention policy.
+
 ## Quick start
 
 ### Simulated (no accounts needed)
@@ -99,7 +119,7 @@ Each entry gives the problem, what I did, and why.
 
 **Two-axis confidence.**
 - Problem: "how much can we trust this reference" and "what did they say about the candidate" are different questions, and one score blurs them.
-- What I did: a per-reference source score (relationship +20, dates overlap +20, title matches +15, supervisor confirmed +15, work email matches the organization +15, two concrete examples +15; penalties −40 contact equals candidate, −40 identity mismatch, −30 reference ring, −20 can't recall), banded High, Medium or Low; an identity mismatch caps that reference at Low. Separately, a candidate signal: positive, mixed or concerning. The result is Review if any source is Low or any signal is concerning, and client rules can add more (a mixed signal, recalled dates that don't overlap the claim).
+- What I did: a per-reference source score (relationship +20, dates overlap +20, title matches +15, supervisor confirmed +15, work email matches the organization +15, two concrete examples +15; penalties −40 contact equals candidate, −40 identity mismatch, −30 reference ring, −20 can't recall), banded High, Medium or Low; an identity mismatch caps that reference at Low. Supervisor credit needs transcript evidence (supervision words, or a yes to the agent's supervision question); the model's reading alone is not enough, and a miss shows "Not credited: supervision not confirmed in the transcript". Separately, a candidate signal: positive, mixed or concerning. The result is Review if any source is Low or any signal is concerning, and client rules can add more (a mixed signal, recalled dates that don't overlap the claim).
 - Why: a glowing review from an unverifiable source should not read as Clear.
 
 **Blind corroboration.**
@@ -207,6 +227,8 @@ The Clients page compares them side by side, and "Import workbook" loads candida
 - **Speech recognition still errs.** Spelling and hints reduce errors but don't remove them. Unconfirmed names are shown as unconfirmed rather than guessed.
 - **No audio stored.** Only transcripts are kept. Audio would help dispute resolution, under a retention policy.
 - **Time zone by area code** is a guess for mobile numbers. The SMS labels which source it used so the reference can correct it.
+- **Reminder SMS ignore quiet hours.** Calls wait for the call window, but nudges and reminders are not yet held overnight.
+- **STOP on the shared demo phone blocks everyone.** Twilio's carrier-level opt-out applies to the number, so one reference replying STOP on `TEST_PHONE` blocks texts to every reference until START is sent.
 
 ## Lessons from live testing
 
@@ -216,7 +238,13 @@ Each entry gives what happened, then the fix.
 - **Turn-taking: cut-offs, then over-long waits.** The agent first jumped in while references were still thinking, then after tuning waited too long after complete answers. Fix: separate waits for finished and unfinished speech, smart endpointing, an idle check-in, and a prompt rule to move on right after a complete answer. All values are configurable.
 - **Speech-to-text mangling names.** "Centh" was heard as "Synth" and reference names came back as near-misses. Fix: letter-by-letter spelling with read-back, deterministic parsing, transcriber keyterm hints, and a display layer that shows "Centh".
 - **A real reference flagged as someone else, with no examples or dates.** On CHK-DF033AE4 Chris Hale spelled "b h r I s", then "c, c for cat, h r I f", and the parser built "B-H-R-I-S C-C-H-R-I-F", a mismatch. Both references told specific stories but got 0/15 for examples, and Chris's "June 20 24 to September 20 25" scored as could not recall. Fix: say-first identity with phonetic and confusable-letter matching, examples verified by fuzzy quote matching and counted from the told events, and split spoken years read as years. Both transcripts are a scenario in the matrix.
-- **Good calls, wrong scores.** On CHK-87A69062 the transcriber turned "I was her charge nurse, her supervisor" into "I was on time to provide you", so supervision scored 0/15. The guardrail redacted Dana's whole examples answer because it mentioned "a pregnant patient", and Chris's "My name is Chris c h r I s h a l e e" left his name unconfirmed. Fix: supervision words go to the transcriber as keyterms, the agent confirms an unclear supervision answer with a yes/no, and plain supervision phrases count. A patient's condition is no longer redacted, and examples are counted from the extracted list against the transcript the model read. Letters spelled in passing confirm a name. An operator can now re-score a finished check from its stored transcripts.
+- **Good calls, wrong scores.** On CHK-87A69062 the transcriber turned "I was her charge nurse, her supervisor" into "I was on time to provide you", so supervision scored 0/15. The guardrail redacted Dana's whole examples answer: the stored event is `pregnancy_or_family` at 110.84 s, on a medication catch the transcriber wrote as "she got a long medication. Those were a pregnant patient. Before it was given." The keyword "pregnant" matched the patient, and the whole line was replaced. Chris's "My name is Chris c h r I s h a l e e" left his name unconfirmed. Fix:
+  - "supervisor", "charge nurse", "supervised", "med-surg" and "rehire" go to the transcriber as keyterms, and the agent confirms an unclear supervision answer with a yes/no.
+  - Supervision is credited only from transcript evidence: supervision words or a yes to the supervision question. Re-running the extraction showed the model's own supervisor answer flipping between runs on the same transcript, so there is no model-only fallback.
+  - Redaction is sentence-level and only for the candidate's own protected facts. A patient's condition is clinical work and is kept; "She caught a wrong dose for a kidney patient. She was out for her own surgery." keeps the first sentence.
+  - The first re-score read the stored transcript, which was already redacted, so Dana's examples still couldn't be found. A re-score now re-reads Vapi's original transcript (the captured payload, or the Vapi API) and always re-runs extraction.
+  - Extraction uses temperature 0 and a fixed seed, so three re-scores gave identical scores. An empty extraction is retried once; if it's still empty, the previous answers are kept with "extraction incomplete, kept previous answers".
+  - Letters spelled in passing confirm a name.
 - **Voicemail false positives.** Vapi's voicemail detector hung up on real people answering. Fix: detection is off by default (`VAPI_VOICEMAIL_DETECTION=on` re-enables it). The transcript check still catches carrier greetings.
 - **Silence timeouts misread as no answer.** On CHK-DAAF64AD a reference spelled their name, answered the dates and then went quiet; Vapi ended on `silence-timed-out`, which was scored as no answer and used up the last attempt. Fix: the interrupted state, which keeps the transcript, doesn't count the attempt, and resumes with only the unanswered questions.
 - **Calling without naming the person.** The opening ("Hi, Dana Cole. This is an AI assistant…") never asked for the reference or said who the call was about. Fix: "Hi, may I speak with Dana Cole? I'm an AI assistant from Centh calling on behalf of Sunrise Staffing about a reference for Elena Park." If it's the wrong person, the agent apologizes and ends the call, and the reference is marked `wrong_person` and flagged.
@@ -251,14 +279,25 @@ Each run prints an expected-vs-actual table (source level, signal, result, flags
 
 `--live` places real calls answered by a Vapi persona assistant on a second Vapi number (`VAPI_PERSONA_PHONE_NUMBER_ID`, with `TEST_PHONE` set to it). It checks the setup, states the credit cost, and asks before starting.
 
+## QA
+
+- Problem: unit tests pinned the parts, but nobody had walked the whole flow the way an operator, candidate and reference would.
+- What I did: [`docs/QA_REPORT.md`](docs/QA_REPORT.md) is 77 cases on a fake clock across scheduling, reference collection, workbook quirks, calls and ATS delivery, each with input, expected and actual. 38 failed on the first run; all 38 are fixed and pass.
+- The three that mattered most:
+  - A call never fired at its booked time if the other reference hadn't replied yet.
+  - "in 2 hours" was parsed as 2 PM.
+  - A call that ended before the rehire question was scored as "would rehire".
+- `python scripts/qa_run.py` runs the cases (`tests/qa/`) and regenerates the report.
+
 ## Testing
 
 ```bash
-pytest -q -rf                                 # backend: 487 tests, including every scenario in the matrix
-python scripts/autopilot.py --all             # the scenario matrix, expected vs actual (see Scenario matrix)
+pytest -q -rf                                 # backend: 578 tests, including the 77 QA cases and every scenario in the matrix
+python scripts/qa_run.py                      # the QA cases, regenerating docs/QA_REPORT.md
+python scripts/autopilot.py --all             # the scenario matrix, expected vs actual: 8/8
 cd frontend
-npm test && npm run typecheck && npm run lint # Vitest + Testing Library: 49 tests
-npm run e2e                                   # Playwright smoke: 3 tests
+npm test && npm run typecheck && npm run lint # Vitest + Testing Library: 72 tests
+npm run e2e                                   # Playwright smoke: 4 tests
 ```
 
 Tests never call Twilio, Vapi or OpenAI. External calls are mocked and the clock is frozen with `REFCHECK_NOW`. Every bug from live testing has a test built from the real transcript. `npm run e2e` runs its own backend (8010), dashboard (3010) and mock ATS (8011), so running servers on 8000, 8001 and 3000 are never touched.
@@ -268,4 +307,10 @@ Tests never call Twilio, Vapi or OpenAI. External calls are mocked and the clock
 - The eligible stage is whatever the client file lists. Both shipped clients use Selected.
 - Recency uses the claimed end date; Metro's two-year rule is measured from the check date.
 - Personal email domains never count as an organization match.
+- SMS is the channel for candidates and references. Email is only a fallback for a candidate with no phone (CAN-1010). References must have a phone, because the interview is a call; one without is asked for again.
+- At the start of every call the agent says it is an AI assistant, who it is calling for and about whom, and asks consent to record before any question.
+- Calls happen only inside the client's call window. The exceptions are explicit operator overrides ("Place live call now", "Call again"), recorded on the attempt.
+- The ATS gets an update on the state changes and final result that the client's YAML maps. A re-score sends the new result with `"update": true`, so the ATS can tell it from a duplicate.
+- Duplicate names are told apart by `candidate_id`, never by name.
 - A reference's time zone comes from their area code, falling back to the candidate's. SMS times say which one was used.
+- Times in replies ("3pm", "in 2 hours", "tomorrow morning") are read in the reference's time zone. The confirmation SMS reads the time back and says when it was moved into the call window; an unclear reply is asked again rather than guessed.
