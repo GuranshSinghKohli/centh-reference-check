@@ -196,7 +196,6 @@ def index(q: str = "") -> str:
     .top {{ display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; align-items: baseline; }}
     h2 {{ font-size: 21px; font-weight: 500; margin: 0; }}
     .id, .when, .line, .badges, .check, summary {{ font-family: "Helvetica Neue", sans-serif; }}
-    .id {{ font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; margin-left: 6px; }}
     .when {{ font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }}
     .line {{ margin: 6px 0 10px; font-size: 14px; }}
     .system {{ font-weight: 600; color: var(--teal); margin-right: 4px; }}
