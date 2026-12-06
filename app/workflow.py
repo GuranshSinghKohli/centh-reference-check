@@ -41,7 +41,7 @@ from app.states import TERMINAL, open_check, record_event, transition
 from app.voice.simulate import build as build_simulation
 from app.voice.prompt import spoken_company_name
 from app.voice.spelling import verify_identity
-from app.voice.vapi import VapiError, parse_end_of_call, place_call
+from app.voice.vapi import VapiError, parse_end_of_call, place_call, wrong_person
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKBOOK = ROOT / "data" / "candidate-export.xlsx"
@@ -400,6 +400,8 @@ def handle_vapi_event(session: Session, payload: dict) -> None:
     candidate = _require_candidate(session, check.candidate_id)
     attempt.vapi_call_id = attempt.vapi_call_id or parsed["vapi_call_id"]
     attempt.vapi_ended_reason = parsed["vapi_ended_reason"]
+    if parsed["outcome"] != "voicemail" and wrong_person(parsed["transcript"], ref.name):
+        parsed["outcome"] = "wrong_person"
     if parsed["outcome"] != "completed":
         record_event(
             session,
@@ -408,7 +410,10 @@ def handle_vapi_event(session: Session, payload: dict) -> None:
             {"ref_id": ref.ref_id, "attempt_id": attempt.id, "outcome": parsed["outcome"], "vapi_ended_reason": parsed["vapi_ended_reason"]},
         )
         attempt.transcript = scrub_transcript(parsed["transcript"], detect_redactions(parsed["transcript"], allow_llm=False))
-        _fail_call(session, check, ref, config, candidate, attempt, reason=parsed["outcome"])
+        if parsed["outcome"] == "wrong_person":
+            _wrong_person(session, check, ref, config, candidate, attempt)
+        else:
+            _fail_call(session, check, ref, config, candidate, attempt, reason=parsed["outcome"])
         session.commit()
         return
     if not os.getenv("OPENAI_API_KEY"):
@@ -1273,6 +1278,20 @@ def _fail_call(session: Session, check: Check, ref: Reference, config: ClientCon
     ref.status = "unreachable"
     ref.window_override = None
     session.add(ref)
+    _ensure_coverage(session, check, config, candidate)
+
+
+def _wrong_person(session: Session, check: Check, ref: Reference, config: ClientConfig, candidate: Candidate, attempt: CallAttempt) -> None:
+    """The number does not reach the reference; calling it again would bother the same stranger."""
+    attempt.status = "failed"
+    attempt.ended_reason = "wrong_person"
+    attempt.ended_at = now()
+    session.add(attempt)
+    ref.status = "wrong_person"
+    ref.window_override = None
+    session.add(ref)
+    _flag(check, "wrong_person")
+    session.add(check)
     _ensure_coverage(session, check, config, candidate)
 
 

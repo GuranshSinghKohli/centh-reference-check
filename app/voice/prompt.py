@@ -28,11 +28,19 @@ def build_assistant_prompt(
     company = spoken_company_name()
     if config.disclose_ai_and_recording:
         consent = (
-            f"Your opening line already said you are an AI assistant from {company}, calling for {config.display_name}, "
-            "and that the call is recorded. Wait for them to agree before any question."
+            f"Your opening line asked for {reference_name} and said you are an AI assistant from {company}, calling on behalf of "
+            f"{config.display_name} about a reference for {candidate_name}. First confirm they are {reference_name}. "
+            "Once they do, say \"Thank you. This call is recorded. Is now a good time?\" and wait for them to agree before any question."
         )
     else:
-        consent = "Your opening line asked whether now is a good time. Wait for them to agree before any question."
+        consent = (
+            f"Your opening line asked for {reference_name}. First confirm they are {reference_name}, then ask "
+            "\"Is now a good time?\" and wait for them to agree before any question."
+        )
+    consent += (
+        " If they say you have the wrong person or the wrong number, or that no one by that name is there, say "
+        "\"Sorry to bother you. Have a good day.\" and end the call. Do not ask anything else."
+    )
     questions = "\n".join(
         f"{index}. {text}" for index, text in enumerate(RECALL_QUESTIONS, start=1)
     )
@@ -92,11 +100,13 @@ NAME_ACCURACY = (
 )
 
 
-def first_message(config: ClientConfig, reference_name: str) -> str:
+def first_message(config: ClientConfig, reference_name: str, candidate_name: str) -> str:
     company = spoken_company_name()
     if config.disclose_ai_and_recording:
-        return (
-            f"Hi {reference_name}, this is an AI assistant from {company}, calling for {config.display_name}. "
-            "This call is recorded and is a reference check. Is now still a good time?"
-        )
-    return f"Hi {reference_name}, this is {company}, with a reference call for {config.display_name}. Is now a good time?"
+        caller = f"I'm an AI assistant from {company}"
+    else:
+        caller = f"I'm calling from {company}"
+    return (
+        f"Hi, may I speak with {reference_name}? {caller} calling on behalf of {config.display_name} "
+        f"about a reference for {candidate_name}."
+    )

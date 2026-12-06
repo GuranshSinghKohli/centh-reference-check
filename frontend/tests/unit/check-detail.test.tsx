@@ -186,6 +186,15 @@ describe("check detail", () => {
     expect(screen.getByText(/spelled Jordan Price, listed as Dana Cole/)).toBeInTheDocument();
   });
 
+  it("shows a wrong-person reference and its flag in the danger tone", async () => {
+    const [dana, chris] = checkDetail().references;
+    setup(checkDetail({ check: { flags: ["wrong_person"] }, references: [{ ...dana, status: "wrong_person" }, chris] }));
+    const dana_card = await screen.findByRole("article", { name: "Dana Cole" });
+    expect(within(dana_card).getByText("Wrong person")).toBeInTheDocument();
+    const flag = screen.getAllByText("Wrong person").find((element) => !dana_card.contains(element))!;
+    expect(flag.className).toMatch(/text-destructive/);
+  });
+
   it("lists a mismatched name under names to verify as not matching the listing", async () => {
     setup(
       checkDetail({

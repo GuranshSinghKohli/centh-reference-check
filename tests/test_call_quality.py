@@ -145,7 +145,7 @@ def test_spoken_text_uses_the_phonetic_company_name(monkeypatch):
     monkeypatch.setenv("SPOKEN_COMPANY_NAME", "Sennth")
     config = load_client("sunrise_staffing")
     prompt = build_assistant_prompt(config, candidate_name="Elena Park", reference_name="Dana Cole")
-    opening = first_message(config, "Dana Cole")
+    opening = first_message(config, "Dana Cole", "Elena Park")
     for spoken in (prompt, opening):
         assert "Sennth" in spoken
         assert "Centh" not in spoken
@@ -154,7 +154,7 @@ def test_spoken_text_uses_the_phonetic_company_name(monkeypatch):
 
 def test_spoken_company_name_defaults_to_senth(monkeypatch):
     monkeypatch.delenv("SPOKEN_COMPANY_NAME", raising=False)
-    assert "Senth" in first_message(load_client("sunrise_staffing"), "Dana Cole")
+    assert "Senth" in first_message(load_client("sunrise_staffing"), "Dana Cole", "Elena Park")
 
 
 def test_sms_text_does_not_change_with_the_spoken_name(monkeypatch):

@@ -463,7 +463,7 @@ def test_place_call_payload_shape(live_vapi):
     assert body["phoneNumberId"] == "66666666-7777-8888-9999-000000000000"
     assert body["customer"] == {"number": TEST_PHONE}
     assistant = body["assistant"]
-    assert assistant["firstMessage"].startswith("Hi Dana")
+    assert assistant["firstMessage"].startswith("Hi, may I speak with Dana")
     assert assistant["model"]["provider"] == "openai"
     assert assistant["model"]["model"] == "gpt-4o-mini"
     system = assistant["model"]["messages"][0]

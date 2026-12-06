@@ -107,7 +107,7 @@ def place_call(
 ) -> str:
     payload = build_call_payload(
         system_prompt=build_assistant_prompt(config, candidate_name=candidate_name, reference_name=reference_name),
-        opening=first_message(config, reference_name),
+        opening=first_message(config, reference_name, candidate_name),
         metadata={"attempt_id": attempt_id},
         # The organization helps the transcriber only; the agent's prompt never sees it.
         transcriber_hints=[candidate_name, reference_name, organization or "", config.display_name],
@@ -121,6 +121,21 @@ VOICEMAIL_GREETING = re.compile(
     r"not available|is unavailable|you have reached|you've reached|please hang up|press (pound|star|\d)",
     re.I,
 )
+
+
+WRONG_PERSON = re.compile(
+    r"wrong (number|person)|(no one|nobody|no-one) (here |by |with |named )|you('ve| have) (got )?the wrong|"
+    r"(doesn't|does not|don't|do not) (live|work) here|never heard of",
+    re.I,
+)
+
+
+def wrong_person(transcript: list[dict], reference_name: str) -> bool:
+    """Only the first two replies count: later in an interview these phrases describe something else."""
+    first = (reference_name.split() or [""])[0]
+    not_them = re.compile(rf"\b(?:(?:i'm|i am|this is|it's|it is) not|this isn't|it isn't) {re.escape(first)}\b", re.I)
+    replies = [line["text"] for line in transcript if line["speaker"] == "reference"][:2]
+    return any(WRONG_PERSON.search(text) or (first and not_them.search(text)) for text in replies)
 
 
 def call_outcome(ended_reason: str, transcript: list[dict]) -> str:

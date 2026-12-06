@@ -30,6 +30,8 @@ import { cn } from "@/lib/utils";
 import { AtsUpdates, Evidence, MessageThread } from "./evidence";
 import { ReferenceCard } from "./reference-card";
 
+const DANGER_FLAGS = new Set(["identity_mismatch", "wrong_person"]);
+
 export function CheckDetailPage({ id }: { id: string }) {
   const { data, error, isPending, refetch } = useCheck(id);
   if (error) {
@@ -156,7 +158,7 @@ function ScoresCard({ data }: { data: CheckDetail }) {
       {check.flags.length > 0 && (
         <div className="mt-3 flex flex-wrap gap-1.5">
           {check.flags.map((flag) => (
-            <Pill key={flag} tone={flag === "identity_mismatch" ? "danger" : "amber"}>
+            <Pill key={flag} tone={DANGER_FLAGS.has(flag) ? "danger" : "amber"}>
               {humanize(flag)}
             </Pill>
           ))}
