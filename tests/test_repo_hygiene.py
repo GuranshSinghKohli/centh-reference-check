@@ -39,7 +39,7 @@ def test_env_example_leaves_every_secret_empty():
     secrets = {key: value for key, value in values.items() if SECRET.search(key)}
     assert {"OPENAI_API_KEY", "TWILIO_AUTH_TOKEN", "VAPI_API_KEY", "VAPI_WEBHOOK_SECRET"} <= secrets.keys()
     assert {key: value for key, value in secrets.items() if value} == {}
-    for personal in ["TEST_PHONE", "TWILIO_FROM_NUMBER", "VAPI_PHONE_NUMBER_ID", "PUBLIC_BASE_URL"]:
+    for personal in ["TEST_PHONE", "TWILIO_FROM_NUMBER", "VAPI_PHONE_NUMBER_ID", "VAPI_PERSONA_PHONE_NUMBER_ID", "PUBLIC_BASE_URL"]:
         assert values[personal] == ""
 
 
