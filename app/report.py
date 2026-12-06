@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 from app.guardrail import scrub_plain
+from app.display import display_text
 from app.names import foreign_names
 from app.models import Candidate
 from app.scoring import rollup
@@ -48,7 +49,7 @@ def draft_narrative(candidate: Candidate, report: dict, allowed_names=()) -> str
 
         try:
             text = draft_narrative_llm(packet)
-            cleaned = scrub_plain(text)
+            cleaned = display_text(scrub_plain(text))
             if cleaned and cleaned != "[redacted]" and full_name in cleaned and not foreign_names(cleaned, allowed):
                 return cleaned
         except Exception:

@@ -103,6 +103,16 @@
               <span class="text-mute">· attempt {{ call.attempts }} · {{ call.started_at }}{% if call.override %} · rang outside the call window ({{ call.override }}){% endif %}</span>
             </p>
             {% if call.next_retry %}<p class="text-sm">Next retry {{ call.next_retry }}</p>{% endif %}
+            {% if call.transcript %}
+              <details class="mt-2 text-sm">
+                <summary class="cursor-pointer text-mute">Transcript ({{ call.transcript | length }} lines)</summary>
+                <ol class="mt-2 space-y-1">
+                  {% for line in call.transcript %}
+                    <li><span class="text-mute tabular-nums">{{ line.t_seconds | clock }}</span> <span class="font-medium">{{ "Agent" if line.speaker == "agent" else "Reference" }}:</span> {{ line.text }}</li>
+                  {% endfor %}
+                </ol>
+              </details>
+            {% endif %}
           {% endif %}
           {% if assessment %}
             <ul class="mt-2 text-sm text-mute list-disc pl-5">

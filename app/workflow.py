@@ -30,6 +30,7 @@ from app.normalize import (
     zone_from_area_code,
     zone_label,
 )
+from app.display import display_quote, display_text
 from app.names import mask_names
 from app.report import draft_narrative, keep_findings, quote_in_transcript, recommendation_reasons
 from app.samples import sample_reply
@@ -963,7 +964,11 @@ def _finalize(
     allowed, near = _known_names(session, check, config, candidate)
     allowed.update(item["value"] for item in identity.values() if item["value"])
     kept = [
-        {**item, "claim": mask_names(item["claim"], allowed, near), "quote": mask_names(item["quote"], allowed, near)}
+        {
+            **item,
+            "claim": mask_names(display_text(item["claim"]), allowed, near),
+            "quote": mask_names(display_quote(item["quote"], clean), allowed, near),
+        }
         for item in keep_findings(findings, clean)
     ]
     signal, signal_reasons = score_signal(

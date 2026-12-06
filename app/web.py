@@ -17,6 +17,7 @@ from twilio.request_validator import RequestValidator
 from app.channels.sms import messaging_mode, test_phone
 from app.client_config import list_clients, load_client
 from app.clock import as_utc, now
+from app.display import display_transcript
 from app.db import get_session
 from app.metrics import average_seconds, current_stage_seconds, stage_spans
 from app.models import CallAttempt, Candidate, Check, Event, Message, Reference, ReferenceAssessment
@@ -93,7 +94,9 @@ def _call_summary(ref: Reference, attempts: list[CallAttempt], tz_name: str | No
         outcome = "completed"
     retry = ref.scheduled_at if ref.status == "scheduled" and last.status == "failed" else None
     spoken = next((row for row in sorted(attempts, key=lambda row: row.id or 0, reverse=True) if (row.structured_answers or {}).get("identity")), None)
+    heard = next((row for row in sorted(attempts, key=lambda row: row.id or 0, reverse=True) if row.transcript), None)
     return {
+        "transcript": display_transcript(heard.transcript) if heard else [],
         "identity": spoken.structured_answers["identity"] if spoken else None,
         "outcome": outcome,
         "ended_reason": last.vapi_ended_reason or (last.ended_reason if last.status == "failed" else None),
