@@ -420,3 +420,80 @@ def test_env_example_ships_voicemail_detection_off():
 
     text = (Path(__file__).resolve().parent.parent / ".env.example").read_text()
     assert "\nVAPI_VOICEMAIL_DETECTION=off\n" in text
+
+
+# ---- 7. Scheduling texts in the reference's own time ----
+
+PACIFIC_AND_UNKNOWN = (
+    "Dana Cole | former supervisor | yes | Registered Nurse | Mercy General | 2024-02 to 2025-11 | +1 213-555-7001 | dana.cole.1001@mercygeneral.org\n"
+    "Chris Hale | colleague | no | Registered Nurse | Mercy General | 2024-06 to 2025-09 | +1 800-555-7101 | chris.hale.1001@mercygeneral.org"
+)
+
+
+def _refs_in_two_zones(session):
+    from app.workflow import handle_candidate_message, import_workbook
+
+    import_workbook(session, "sunrise_staffing", only={"CAN-1001"})
+    check = session.exec(select(Check).where(Check.candidate_id == "CAN-1001")).one()
+    handle_candidate_message(session, check.check_id, PACIFIC_AND_UNKNOWN)
+    return {ref.name: ref for ref in session.exec(select(Reference).where(Reference.check_id == check.check_id)).all()}
+
+
+def _last_text(session, ref):
+    from app.models import Message
+
+    return session.exec(select(Message).where(Message.party == ref.ref_id, Message.direction == "outbound").order_by(Message.id.desc())).first().body
+
+
+def test_reference_time_zone_comes_from_their_area_code_else_the_candidate():
+    with get_session() as session:
+        refs = _refs_in_two_zones(session)
+        assert refs["Dana Cole"].time_zone == "America/Los_Angeles"
+        assert refs["Chris Hale"].time_zone == "America/New_York"
+
+
+def test_now_inside_the_window_gets_calling_you_now_without_a_time():
+    from app.workflow import handle_reference_message
+
+    with get_session() as session:
+        chris = _refs_in_two_zones(session)["Chris Hale"]
+        handle_reference_message(session, chris.ref_id, "now")
+        text = _last_text(session, chris)
+        assert text.startswith("Great — calling you now.")
+        assert "AM" not in text and "PM" not in text
+
+
+def test_a_requested_time_is_shown_in_the_reference_zone_and_labelled():
+    from app.workflow import handle_reference_message
+
+    with get_session() as session:
+        refs = _refs_in_two_zones(session)
+        handle_reference_message(session, refs["Dana Cole"].ref_id, "tomorrow 2pm")
+        handle_reference_message(session, refs["Chris Hale"].ref_id, "tomorrow 2pm")
+        assert "We will call around Thu Dec 10, 2:00 PM PST (Pacific time, from your area code)." in _last_text(session, refs["Dana Cole"])
+        assert "We will call around Thu Dec 10, 2:00 PM EST (Eastern time, the candidate's time zone)." in _last_text(session, refs["Chris Hale"])
+
+
+def test_now_outside_the_reference_window_names_the_next_local_time():
+    from app.workflow import handle_reference_message
+
+    with get_session() as session:
+        dana = _refs_in_two_zones(session)["Dana Cole"]
+        handle_reference_message(session, dana.ref_id, "now")
+        text = _last_text(session, dana)
+        assert "calling you now" not in text
+        assert "Wed Dec 9, 9:00 AM PST (Pacific time, from your area code)" in text
+        assert "the earliest time in our calling hours" in text
+
+
+def test_a_candidate_time_zone_reply_does_not_overwrite_a_reference_area_code_zone():
+    from app.workflow import _save_time_zone
+
+    with get_session() as session:
+        refs = _refs_in_two_zones(session)
+        check = session.get(Check, refs["Dana Cole"].check_id)
+        from app.models import Candidate
+
+        _save_time_zone(session, check, session.get(Candidate, "CAN-1001"), "America/Chicago")
+        assert session.get(Reference, refs["Dana Cole"].ref_id).time_zone == "America/Los_Angeles"
+        assert session.get(Reference, refs["Chris Hale"].ref_id).time_zone == "America/Chicago"

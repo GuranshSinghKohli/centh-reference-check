@@ -277,14 +277,22 @@ def handle_reference_message(session: Session, ref_id: str, body: str, from_numb
         check_id=check.check_id,
         party=ref.ref_id,
         intended_address=ref.phone,
-        body=(
-            f"Scheduled. We will call around {_format_local(when, effective_zone(candidate, ref))} "
-            f"({reason.replace('_', ' ')}). check:{check.check_id} ref:{ref.ref_id}"
-        ),
+        body=f"{_schedule_text(when, reason, candidate, ref)} check:{check.check_id} ref:{ref.ref_id}",
     )
     record_event(session, check.check_id, "call_scheduled", {"ref_id": ref.ref_id, "at": when.isoformat(), "reason": reason})
     _refresh_schedule_state(session, check, config)
     session.commit()
+
+
+def _schedule_text(when, reason: str, candidate: Candidate, ref: Reference) -> str:
+    if reason == "call_me_now":
+        return "Great — calling you now."
+    tz_name = effective_zone(candidate, ref)
+    source = "from your area code" if zone_from_area_code(ref.phone) == tz_name else "the candidate's time zone"
+    text = f"Scheduled. We will call around {_format_local(when, tz_name)} ({zone_label(tz_name)} time, {source})"
+    if reason in {"next_window", "moved_into_window"}:
+        text += ", the earliest time in our calling hours"
+    return text + "."
 
 
 def start_call(session: Session, ref_id: str, *, force: bool = False, simulate: bool = False, commit: bool = True) -> CallAttempt | None:
@@ -669,7 +677,7 @@ def _save_time_zone(session: Session, check: Check, candidate: Candidate, zone_n
     ).all()
     for each in [check, *[other for other in others if other.state not in TERMINAL]]:
         for ref in _refs(session, each.check_id):
-            if ref.time_zone in {None, previous}:
+            if ref.time_zone in {None, previous} and not zone_from_area_code(ref.phone):
                 ref.time_zone = zone_name
                 session.add(ref)
         if each is not check and not TIME_ZONE_FLAGS & set(each.flags or []):
@@ -962,7 +970,7 @@ def _store_references(session: Session, check: Check, candidate: Candidate, extr
             claimed_from=item.claimed_from,
             claimed_to=item.claimed_to,
             email_domain_matches_org=email_domain_matches_org(item.email, item.organization),
-            time_zone=candidate.time_zone,
+            time_zone=zone_from_area_code(item.phone) or candidate.time_zone,
             status="collected",
         )
         equals, ring = _contact_risk(session, ref, candidate)
