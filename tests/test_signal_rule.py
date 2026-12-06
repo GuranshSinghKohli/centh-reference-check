@@ -41,6 +41,20 @@ def _mixed_check(session, client_id: str, monkeypatch=None) -> Check:
     return session.get(Check, check.check_id)
 
 
+def test_recalled_dates_that_do_not_overlap_flag_the_check():
+    with get_session() as session:
+        import_workbook(session, "sunrise_staffing", only={"CAN-1001"})
+        check = session.exec(select(Check).where(Check.candidate_id == "CAN-1001")).one()
+        handle_candidate_message(session, check.check_id, sample_reply(load_client("sunrise_staffing"), "CAN-1001"))
+        refs = session.exec(select(Reference).where(Reference.check_id == check.check_id).order_by(Reference.name)).all()
+        for ref in refs:
+            handle_reference_message(session, ref.ref_id, "I'm free now")
+        record_simulated_outcome(session, refs[0].ref_id, "mismatch")
+        record_simulated_outcome(session, refs[1].ref_id, "strong")
+        session.expire_all()
+        assert "dates_mismatch" in session.get(Check, check.check_id).flags
+
+
 def test_a_mixed_signal_clears_under_a_clear_rule_and_the_report_says_why():
     with get_session() as session:
         check = _mixed_check(session, "sunrise_staffing")

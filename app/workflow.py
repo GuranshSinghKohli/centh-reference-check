@@ -1131,6 +1131,7 @@ def _finalize(
         medium_min=config.confidence.medium_min,
     )
     if source.dates_overlap is False:
+        _flag(check, "dates_mismatch")
         _attach_finding(
             findings,
             clean,
