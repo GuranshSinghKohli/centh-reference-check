@@ -397,3 +397,26 @@ def test_desk_shows_call_again_for_an_unreachable_reference(saturday, monkeypatc
     assert "call-again" not in _reference_card(client.get(f"/checks/{check_id}").text, "Chris Hale")
     response = client.post(f"/references/{ref_id}/call-again", follow_redirects=False)
     assert response.status_code == 303 and "Calling%20Dana%20Cole%20again" in response.headers["location"]
+
+
+# ---- 6. Voicemail detection is off unless asked for ----
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [(None, "off"), ("", "off"), ("off", "off"), ("on", "vapi"), ("vapi", "vapi"), ("google", "google")],
+)
+def test_voicemail_detection_defaults_off_for_demo_stability(monkeypatch, value, expected):
+    if value is None:
+        monkeypatch.delenv("VAPI_VOICEMAIL_DETECTION", raising=False)
+    else:
+        monkeypatch.setenv("VAPI_VOICEMAIL_DETECTION", value)
+    detection = _assistant(monkeypatch)["voicemailDetection"]
+    assert (detection if isinstance(detection, str) else detection["provider"]) == expected
+
+
+def test_env_example_ships_voicemail_detection_off():
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parent.parent / ".env.example").read_text()
+    assert "\nVAPI_VOICEMAIL_DETECTION=off\n" in text

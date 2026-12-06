@@ -222,11 +222,12 @@ def stop_speaking_plan() -> dict:
 
 
 def voicemail_detection() -> dict | str:
-    """No voicemailMessage is set, so the agent never speaks to a machine; Vapi ends the call as 'voicemail'."""
-    provider = (os.getenv("VAPI_VOICEMAIL_DETECTION") or "vapi").strip().lower()
+    """Off by default: in live tests it hung up on real people. When on, no voicemailMessage is set,
+    so the agent never speaks to a machine and Vapi ends the call as 'voicemail'."""
+    provider = (os.getenv("VAPI_VOICEMAIL_DETECTION") or "off").strip().lower()
     if provider == "off":
         return "off"
-    if provider == "vapi":
+    if provider in {"on", "vapi"}:
         return {"provider": "vapi", "backoffPlan": {"startAtSeconds": 2, "frequencySeconds": 2.5, "maxRetries": 5}}
     return {"provider": provider, "type": "transcript"}
 

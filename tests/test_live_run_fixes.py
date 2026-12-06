@@ -256,6 +256,7 @@ def test_call_payload_enables_vapi_voicemail_detection(monkeypatch):
     monkeypatch.setenv("VAPI_PHONE_NUMBER_ID", "phone-id")
     monkeypatch.setenv("VAPI_WEBHOOK_SECRET", "secret")
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://example.invalid")
+    monkeypatch.setenv("VAPI_VOICEMAIL_DETECTION", "on")
     payload = build_call_payload(system_prompt="p", opening="o", metadata={})
     assert payload["assistant"]["voicemailDetection"]["provider"] == "vapi"
     assert "voicemailMessage" not in payload["assistant"]
