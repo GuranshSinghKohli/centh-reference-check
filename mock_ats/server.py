@@ -103,11 +103,22 @@ def _received(value: str | None) -> str:
     return f'<time class="when" datetime="{escape(value)}">{moment:%b %-d, %Y, %H:%M} UTC</time>'
 
 
-def _card(row: dict) -> str:
+def _known_names(rows: list[dict]) -> dict[str, str]:
+    """Older updates carried no name; another update for the same candidate usually has it."""
+    names: dict[str, str] = {}
+    for row in rows:
+        info = _summary(row["payload"])
+        if info["candidate_id"] and info["name"]:
+            names.setdefault(info["candidate_id"], info["name"])
+    return names
+
+
+def _card(row: dict, names: dict[str, str] | None = None) -> str:
     payload = row["payload"]
     info = _summary(payload)
+    name = info["name"] or (names or {}).get(info["candidate_id"] or "")
     candidate_id = escape(info["candidate_id"] or "No candidate ID")
-    heading = f'{escape(info["name"])} <span class="id">{candidate_id}</span>' if info["name"] else candidate_id
+    heading = f"{escape(name)} · {candidate_id}" if name else candidate_id
     event = escape(str(payload.get("event") or "").replace("_", " ").capitalize() or "No event")
     status = escape(payload.get("status") or payload.get("assignmentStatus") or "")
     comments = str(payload.get("comments") or "")
@@ -135,8 +146,9 @@ def _card(row: dict) -> str:
 </article>"""
 
 
-def _matches(row: dict, query: str) -> bool:
+def _matches(row: dict, query: str, names: dict[str, str]) -> bool:
     info = _summary(row["payload"])
+    info["name"] = info["name"] or names.get(info["candidate_id"] or "")
     haystack = " ".join(str(info[key] or "") for key in ("candidate_id", "name", "check_id")).lower()
     return query.lower() in haystack
 
@@ -145,9 +157,10 @@ def _matches(row: dict, query: str) -> bool:
 def index(q: str = "") -> str:
     rows = list(reversed(_load()))
     query = q.strip()
-    shown = [row for row in rows if _matches(row, query)] if query else rows
+    names = _known_names(rows)
+    shown = [row for row in rows if _matches(row, query, names)] if query else rows
     if shown:
-        body = "\n".join(_card(row) for row in shown)
+        body = "\n".join(_card(row, names) for row in shown)
     elif query:
         body = f"<p class='empty'>No updates match “{escape(query)}”.</p>"
     else:

@@ -201,3 +201,23 @@ def test_reset_live_demo_reports_an_unreachable_mock_ats(monkeypatch, capsys):
     monkeypatch.setenv("MOCK_ATS_URL", "")
     assert reset_live_demo.main() == 1
     assert "http://127.0.0.1:8001" in capsys.readouterr().out
+
+
+# ---- Card header: name · ID ----
+
+
+def test_card_header_reads_name_dot_candidate_id(store):
+    client = TestClient(app)
+    client.post("/updates", json={**BULLHORN, "firstName": "Jordan", "lastName": "Ellis"})
+    _, (card,) = _cards(client)
+    assert "<h2>Jordan Ellis · CAN-1004</h2>" in card
+
+
+def test_an_older_update_without_a_name_borrows_it_from_another_update_for_the_same_candidate(store):
+    client = TestClient(app)
+    client.post("/updates", json=BULLHORN)
+    client.post("/updates", json={**BULLHORN, "firstName": "Jordan", "lastName": "Ellis", "event": "completed"})
+    _, cards = _cards(client)
+    assert all("<h2>Jordan Ellis · CAN-1004</h2>" in card for card in cards) and len(cards) == 2
+    _, found = _cards(client, "Jordan")
+    assert len(found) == 2
