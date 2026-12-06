@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 import os
 import re
 import uuid
@@ -606,11 +607,46 @@ def _acknowledge_time_zone(session: Session, check: Check, candidate: Candidate,
         config,
         body=(
             f"Thanks {candidate.first_name}, we saved {zone_label(candidate.time_zone)} time. "
-            f"Next, reply with your {config.references_required} references: name | relationship | "
-            "supervisor yes/no | title | organization | YYYY-MM to YYYY-MM | phone | email. "
+            f"Next, please send your {config.references_required} references. {PLAIN_ASK} "
             f"check:{check.check_id}"
         ),
     )
+
+
+PLAIN_ASK = (
+    "For each person, send their full name, how they know you (for example, my supervisor), where you worked "
+    "together, the months you worked together, and their phone number. Email and your own job title there are optional."
+)
+
+
+def _month(text: str | None) -> str | None:
+    match = re.fullmatch(r"\s*(\d{4})-(\d{1,2})\s*", text or "")
+    if not match or not 1 <= int(match.group(2)) <= 12:
+        return text
+    return f"{calendar.month_abbr[int(match.group(2))]} {match.group(1)}"
+
+
+def _plain_example(config: ClientConfig, candidate_id: str) -> str:
+    parsed = _parse_reference_text(sample_reply(config, candidate_id).splitlines()[0]).references
+    if not parsed:
+        return ""
+    item = parsed[0]
+    pieces = [f"{item.name} (my {item.relationship or 'supervisor'})" + (f" at {item.organization}" if item.organization else "")]
+    if item.claimed_from or item.claimed_to:
+        pieces.append(f"{_month(item.claimed_from) or '?'} to {_month(item.claimed_to) or 'now'}")
+    pieces.append(item.phone)
+    return "For example: " + ", ".join(piece for piece in pieces if piece) + ". "
+
+
+def _missing_details(ref: Reference) -> list[str]:
+    missing = []
+    if not ref.organization:
+        missing.append("where you worked together")
+    if not ref.claimed_from and not ref.claimed_to:
+        missing.append("the months you worked together")
+    if not ref.phone:
+        missing.append("their phone number")
+    return missing
 
 
 def _send_collect(session: Session, check: Check, candidate: Candidate, config: ClientConfig) -> None:
@@ -627,9 +663,8 @@ def _send_collect(session: Session, check: Check, candidate: Candidate, config: 
     body = (
         f"Hi {candidate.first_name}, {config.display_name} is completing your reference check. "
         + " ".join(rules)
-        + " For each person reply: name | relationship | supervisor yes/no | title | organization | "
-        "YYYY-MM to YYYY-MM | phone | email. "
-        f"Example: {sample_reply(config, candidate.candidate_id).splitlines()[0]} "
+        + f" {PLAIN_ASK} "
+        + _plain_example(config, candidate.candidate_id)
         + _time_zone_ask(check, candidate)
         + f"Keep this code in the reply: check:{check.check_id}"
     )
@@ -644,14 +679,15 @@ def _ask_again(session: Session, check: Check, candidate: Candidate, config: Cli
     problems = []
     usable = [ref for ref in refs if ref.status in ACTIVE or ref.status == "collected"]
     if len(usable) < config.references_required:
-        problems.append(
-            f"this check needs {config.references_required} references and {len(usable)} meet the rules so far"
-        )
+        problems.append(f"So far we have {len(usable)} of the {config.references_required} references we need.")
     if config.require_supervisor and not any(ref.is_supervisor for ref in usable):
-        problems.append("at least one reference must be a supervisor")
+        problems.append("At least one should be someone who supervised you.")
     if any(ref.status == "rejected" for ref in refs):
-        problems.append("a reference was outside the client's rules and was not contacted")
-    detail = "; ".join(problems) or "those details could not be read"
+        problems.append("One person didn't fit the employer's rules, so we won't contact them.")
+    for ref in usable:
+        if missing := _missing_details(ref):
+            problems.append(f"For {ref.name}, please add {' and '.join(missing)}.")
+    detail = " ".join(problems) or "We couldn't read those details."
     if check.collect_attempts >= config.max_collect_attempts:
         _to_review(session, check, config, "max_collect_attempts")
         return
@@ -660,11 +696,7 @@ def _ask_again(session: Session, check: Check, candidate: Candidate, config: Cli
         check,
         candidate,
         config,
-        body=(
-            f"Thanks {candidate.first_name}. We still need a complete set ({detail}). "
-            "Use name | relationship | supervisor yes/no | title | organization | YYYY-MM to YYYY-MM | phone | email. "
-            f"check:{check.check_id}"
-        ),
+        body=f"Thanks {candidate.first_name}. {detail} {PLAIN_ASK} check:{check.check_id}",
     )
     check.collect_attempts += 1
     session.add(check)

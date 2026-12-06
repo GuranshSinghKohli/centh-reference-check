@@ -215,6 +215,37 @@ def test_reply_without_a_code_still_reaches_the_right_check():
         assert len(session.exec(select(Reference).where(Reference.check_id == check.check_id)).all()) == 2
 
 
+# ---- 5b. Follow-ups in plain language ----
+
+ONE_REF = "Chris Hale | coworker | no | | Mercy General | | 202-555-7411"
+
+
+def test_missing_info_follow_up_is_plain_language():
+    with get_session() as session:
+        import_workbook(session, "sunrise_staffing", only={"CAN-1001"})
+        check = session.exec(select(Check).where(Check.candidate_id == "CAN-1001")).one()
+        handle_candidate_message(session, check.check_id, ONE_REF)
+        follow_up = _sms_bodies(session, check.check_id)[-1]
+    assert "|" not in follow_up and "YYYY" not in follow_up
+    assert "1 of the 2 references" in follow_up
+    assert ("someone who supervised you" in follow_up) == SUNRISE.require_supervisor
+    assert "For Chris Hale, please add the months you worked together." in follow_up
+    assert "phone number" in follow_up
+
+
+def test_time_zone_acknowledgement_and_first_ask_are_plain_language():
+    with get_session() as session:
+        import_workbook(session, "sunrise_staffing", only={"CAN-1001"})
+        check = session.exec(select(Check).where(Check.candidate_id == "CAN-1001")).one()
+        handle_candidate_message(session, check.check_id, "I'm on Eastern time")
+        first, ack = _sms_bodies(session, check.check_id)[0], _sms_bodies(session, check.check_id)[-1]
+    for body in (first, ack):
+        assert "|" not in body and "YYYY" not in body
+        assert "phone number" in body
+    assert "Eastern" in ack
+    assert "For example: Dana Cole (my former supervisor) at Mercy General, Feb 2024 to Nov 2025" in first
+
+
 # ---- 3. Title rule compares the recalled title with the candidate's own claim ----
 
 
