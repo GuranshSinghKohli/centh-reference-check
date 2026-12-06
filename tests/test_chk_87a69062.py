@@ -426,6 +426,89 @@ def test_a_failed_rescore_keeps_nothing_half_done_but_leaves_a_trace(live, monke
         assert [event.payload["error"] for event in failed] == [response.json()["detail"]]
 
 
+# ---- An empty extraction does not overwrite what the calls said ----
+
+
+def _stored_answers(session, check_id: str) -> dict[str, dict]:
+    refs = session.exec(select(Reference).where(Reference.check_id == check_id)).all()
+    return {
+        ref.name: session.exec(select(CallAttempt).where(CallAttempt.ref_id == ref.ref_id, CallAttempt.status == "completed")).one().structured_answers
+        for ref in refs
+    }
+
+
+def test_an_empty_extraction_is_retried_once_then_the_previous_answers_are_kept_with_a_note(live, monkeypatch):
+    check_id = live()
+    with get_session() as session:
+        before = _stored_answers(session, check_id)
+    assert all(any(stored["answers"].values()) for stored in before.values())
+    calls: list[str] = []
+
+    def empty(transcript, ids):
+        calls.append(_who(transcript))
+        return llm.InterviewExtract()
+
+    monkeypatch.setattr(llm, "extract_interview_llm", empty)
+    assert TestClient(app).post(f"/api/checks/{check_id}/rescore").status_code == 200
+
+    assert sorted(calls) == ["chris", "chris", "dana", "dana"], "one retry per reference, no more"
+    with get_session() as session:
+        after = _stored_answers(session, check_id)
+        check = session.get(Check, check_id)
+        for name in NAMES.values():
+            assert after[name]["answers"] == before[name]["answers"]
+            assert after[name]["extraction_note"] == "extraction incomplete, kept previous answers"
+            assert _row(check, name)["extraction_note"] == "extraction incomplete, kept previous answers"
+        events = session.exec(select(Event).where(Event.check_id == check_id, Event.type == "extraction_incomplete")).all()
+        assert sorted(event.payload["kept_previous"] for event in events) == [["answers"], ["answers"]]
+
+
+def test_an_empty_extraction_that_the_retry_fills_is_used_without_a_note(live, monkeypatch):
+    check_id = live()
+    calls: list[str] = []
+
+    def empty_then_full(transcript, ids):
+        name = _who(transcript)
+        calls.append(name)
+        return llm.InterviewExtract() if calls.count(name) == 1 else _extract(name)
+
+    monkeypatch.setattr(llm, "extract_interview_llm", empty_then_full)
+    assert TestClient(app).post(f"/api/checks/{check_id}/rescore").status_code == 200
+
+    assert sorted(calls) == ["chris", "chris", "dana", "dana"]
+    with get_session() as session:
+        after = _stored_answers(session, check_id)
+        for name in NAMES:
+            assert after[NAMES[name]]["answers"] == _extract(name).answer_map()
+            assert after[NAMES[name]]["extraction_note"] is None
+
+
+def test_findings_that_come_back_empty_keep_the_previous_ones_but_a_clean_call_is_not_retried(live, monkeypatch):
+    check_id = live()
+    finding = {"claim": "Covered two extra night shifts", "quote": "2 extra night shifts when we both should stop.", "t_seconds": 148.25, "sentiment": "positive"}
+    with get_session() as session:
+        refs = {ref.name: ref for ref in session.exec(select(Reference).where(Reference.check_id == check_id)).all()}
+        attempt = session.exec(select(CallAttempt).where(CallAttempt.ref_id == refs["Chris Hale"].ref_id, CallAttempt.status == "completed")).one()
+        attempt.structured_answers = {**attempt.structured_answers, "findings": [finding]}
+        session.add(attempt)
+        session.commit()
+    calls: list[str] = []
+
+    def no_findings(transcript, ids):
+        calls.append(_who(transcript))
+        return _extract(_who(transcript))
+
+    monkeypatch.setattr(llm, "extract_interview_llm", no_findings)
+    assert TestClient(app).post(f"/api/checks/{check_id}/rescore").status_code == 200
+
+    assert sorted(calls) == ["chris", "chris", "dana"], "Dana had no findings before, so none now is not a reason to ask again"
+    with get_session() as session:
+        after = _stored_answers(session, check_id)
+        assert after["Chris Hale"]["findings"] == [finding]
+        assert after["Chris Hale"]["extraction_note"] == "extraction incomplete, kept previous answers"
+        assert after["Dana Cole"]["findings"] == [] and after["Dana Cole"]["extraction_note"] is None
+
+
 @pytest.mark.parametrize("quote", [
     "In the past 2025, a patient went into rapid response.",
     "in the past twenty 25 a patient went into rapid response",

@@ -588,7 +588,7 @@ def handle_vapi_event(session: Session, payload: dict) -> None:
     from app.llm import LLMError, extract_interview_llm
 
     try:
-        extract = extract_interview_llm(transcript, [question.id for question in config.questions])
+        extract = extract_with_retry(extract_interview_llm, LLMError, transcript, [question.id for question in config.questions])
     except LLMError as exc:
         record_event(session, check.check_id, "llm_fallback", {"task": "interview_extraction", "error": str(exc), "attempt_id": attempt.id})
         _review_unscored_call(session, check, config, attempt, transcript, "llm_unavailable")
@@ -1213,6 +1213,39 @@ def _finalize(
         _status_sms(session, check, candidate, config)
 
 
+EXTRACTION_INCOMPLETE = "extraction incomplete, kept previous answers"
+
+
+def _reference_spoke(transcript: list[dict]) -> bool:
+    return any(line.get("speaker") == "reference" and (line.get("text") or "").strip() for line in transcript)
+
+
+def _extraction_empty(extract: InterviewExtract, transcript: list[dict], previous: dict) -> bool:
+    """No answers although the reference spoke, or no findings where the last score had some.
+
+    No findings on its own is the usual result of a good reference, so it is not a reason to ask again."""
+    answered = any((text or "").strip() for text in extract.answer_map().values())
+    return _reference_spoke(transcript) and (not answered or (not extract.findings and bool(previous.get("findings"))))
+
+
+def extract_with_retry(
+    extract_interview_llm, LLMError, transcript: list[dict], question_ids: list[str], previous: dict | None = None
+) -> InterviewExtract:
+    """The model sometimes returns no answers for a call that has them: ask once more and keep the fuller result."""
+    first = extract_interview_llm(transcript, question_ids)
+    if not _extraction_empty(first, transcript, previous or {}):
+        return first
+    try:
+        retry = extract_interview_llm(transcript, question_ids)
+    except LLMError:
+        return first
+
+    def fullness(extract: InterviewExtract) -> tuple[bool, bool]:
+        return any((text or "").strip() for text in extract.answer_map().values()), bool(extract.findings)
+
+    return retry if fullness(retry) > fullness(first) else first
+
+
 def _score_call(
     session: Session,
     check: Check,
@@ -1226,6 +1259,12 @@ def _score_call(
     rescoring: bool = False,
 ) -> None:
     """Score one finished call and store its assessment. Sends nothing and changes no state."""
+    previous = attempt.structured_answers or {}
+    answers = {key: scrub_plain(value) for key, value in extract.answer_map().items()}
+    incomplete = []
+    if _reference_spoke(transcript) and not any((text or "").strip() for text in answers.values()) and previous.get("answers"):
+        answers = dict(previous["answers"])
+        incomplete.append("answers")
     redactions = detect_redactions(transcript)
     clean = scrub_transcript(transcript, redactions)
     findings = [item.model_dump() for item in extract.findings]
@@ -1240,7 +1279,7 @@ def _score_call(
     mismatch = any(item["status"] == "mismatch" for item in identity.values())
     if mismatch:
         _flag(check, "identity_mismatch")
-    answered = {qid for qid, text in extract.answer_map().items() if (text or "").strip()}
+    answered = {qid for qid, text in answers.items() if (text or "").strip()}
     answered.update(answered_questions(transcript, question_texts(config)))
     if extract.would_rehire != "unknown":
         answered.add("rehire")
@@ -1288,6 +1327,12 @@ def _score_call(
         }
         for item in keep_findings(findings, clean)
     ]
+    if _reference_spoke(transcript) and not kept and previous.get("findings"):
+        kept = list(previous["findings"])
+        incomplete.append("findings")
+    note = EXTRACTION_INCOMPLETE if incomplete else None
+    if note:
+        record_event(session, check.check_id, "extraction_incomplete", {"ref_id": ref.ref_id, "kept_previous": incomplete})
     signal, signal_reasons = score_signal(
         red_flags=list(extract.red_flags),
         would_rehire=extract.would_rehire,
@@ -1303,8 +1348,9 @@ def _score_call(
         "would_rehire": extract.would_rehire,
         "red_flags": list(extract.red_flags),
         "mostly_generic": extract.mostly_generic,
-        "answers": {key: scrub_plain(value) for key, value in extract.answer_map().items()},
+        "answers": answers,
         "findings": kept,
+        "extraction_note": note,
         "name_spellings": [item.model_dump() for item in extract.name_spellings],
         "unconfirmed_names": [item.name for item in extract.name_spellings if not item.confirmed],
         "identity": identity,
@@ -1399,7 +1445,9 @@ def _rescore(session: Session, check: Check, extract_interview_llm, LLMError) ->
         attempt = attempts[-1]
         transcript, origins[ref.ref_id] = rescore_transcript(session, ref)
         try:
-            extract = extract_interview_llm(transcript, [question.id for question in config.questions])
+            extract = extract_with_retry(
+                extract_interview_llm, LLMError, transcript, [question.id for question in config.questions], attempt.structured_answers
+            )
         except LLMError as exc:
             raise ValueError(f"Not re-scored: extraction failed ({exc})") from exc
         _score_call(session, check, ref, config, candidate, attempt, extract, transcript, rescoring=True)
@@ -1530,6 +1578,7 @@ def _assemble_report(session: Session, check: Check, config: ClientConfig, refs:
                 "supervisor_confirmed": bool(attempt and attempt.supervisor_confirmed),
                 "email_domain_matches_org": ref.email_domain_matches_org,
                 "unanswered": ((attempt.structured_answers or {}).get("unanswered") or []) if attempt else [],
+                "extraction_note": (attempt.structured_answers or {}).get("extraction_note") if attempt else None,
             }
         )
         findings.extend(assessment.findings or [])

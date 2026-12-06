@@ -1,6 +1,6 @@
 # QA report
 
-Generated 2026-12-06 17:33 by `python scripts/qa_run.py`. Simulated messaging, a temp SQLite file per case, and the fake clock (`REFCHECK_NOW`, starting Wed Dec 9 2026, 10:00 AM Eastern). No SMS, calls, model calls, live database or live ATS inbox.
+Generated 2026-12-06 17:47 by `python scripts/qa_run.py`. Simulated messaging, a temp SQLite file per case, and the fake clock (`REFCHECK_NOW`, starting Wed Dec 9 2026, 10:00 AM Eastern). No SMS, calls, model calls, live database or live ATS inbox.
 
 ## Summary
 
