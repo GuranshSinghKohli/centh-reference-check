@@ -16,12 +16,12 @@ from twilio.request_validator import RequestValidator
 
 from app.channels.sms import messaging_mode, test_phone
 from app.client_config import list_clients, load_client
-from app.clock import now
+from app.clock import as_utc, now
 from app.db import get_session
 from app.metrics import average_seconds, current_stage_seconds, stage_spans
 from app.models import CallAttempt, Candidate, Check, Event, Message, Reference, ReferenceAssessment
 from app.samples import sample_reply
-from app.scheduling import within_window
+from app.scheduling import within_window, zone
 from app.states import TERMINAL
 from app.workflow import (
     cancel_check,
@@ -73,6 +73,39 @@ def _duration(seconds: int) -> str:
 def _clock(seconds: float) -> str:
     total = max(0, int(seconds))
     return f"{total // 60}:{total % 60:02d}"
+
+
+UNSCORED = {"llm_unavailable", "missing_openai_key"}
+
+
+def _call_summary(ref: Reference, attempts: list[CallAttempt], tz_name: str | None) -> dict | None:
+    """What the desk shows about a reference's calls: the last outcome and when the next try is."""
+    if not attempts:
+        return None
+    last = max(attempts, key=lambda row: row.id or 0)
+    if last.status == "in_progress":
+        outcome = "in progress"
+    elif last.status == "failed":
+        outcome = (last.ended_reason or "failed").split(":")[0].replace("_", " ")
+    elif last.ended_reason in UNSCORED:
+        outcome = f"completed, not scored ({last.ended_reason.replace('_', ' ')})"
+    else:
+        outcome = "completed"
+    retry = ref.scheduled_at if ref.status == "scheduled" and last.status == "failed" else None
+    return {
+        "outcome": outcome,
+        "ended_reason": last.vapi_ended_reason or (last.ended_reason if last.status == "failed" else None),
+        "started_at": _when(last.started_at, tz_name),
+        "override": last.window_override,
+        "next_retry": _when(retry, tz_name) if retry else None,
+        "attempts": len(attempts),
+    }
+
+
+def _when(moment, tz_name: str | None) -> str:
+    utc = as_utc(moment)
+    local = utc.astimezone(zone(tz_name))
+    return f"{local.strftime('%a %b %d, %-I:%M:%S %p %Z')} ({utc.strftime('%H:%M:%S')} UTC)"
 
 
 templates.env.filters["duration"] = _duration
@@ -188,8 +221,11 @@ def check_detail(request: Request, check_id: str, notice: str | None = None):
         events = session.exec(select(Event).where(Event.check_id == check_id)).all()
         attempts = []
         assessments = {}
+        calls = {}
         for ref in refs:
-            attempts.extend(session.exec(select(CallAttempt).where(CallAttempt.ref_id == ref.ref_id)).all())
+            ref_attempts = session.exec(select(CallAttempt).where(CallAttempt.ref_id == ref.ref_id)).all()
+            attempts.extend(ref_attempts)
+            calls[ref.ref_id] = _call_summary(ref, list(ref_attempts), effective_zone(candidate, ref))
             rows = session.exec(select(ReferenceAssessment).where(ReferenceAssessment.ref_id == ref.ref_id)).all()
             if rows:
                 assessments[ref.ref_id] = sorted(rows, key=lambda row: row.id or 0)[-1]
@@ -207,6 +243,7 @@ def check_detail(request: Request, check_id: str, notice: str | None = None):
                 "events": sorted(events, key=lambda item: (item.created_at, item.id or 0)),
                 "attempts": attempts,
                 "assessments": assessments,
+                "calls": calls,
                 "spans": spans,
                 "notice": notice,
                 "scenarios": SCENARIOS,

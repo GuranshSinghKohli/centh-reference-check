@@ -89,6 +89,14 @@
             <p class="text-sm">{{ ref.status }}{% if assessment %} · {{ assessment.source_score }}/100 {{ assessment.source_level }} · {{ assessment.candidate_signal }}{% endif %}</p>
           </div>
           <p class="mt-2 text-sm">Claimed {{ ref.claimed_title or "—" }}, {{ ref.claimed_from or "?" }} to {{ ref.claimed_to or "?" }}. Phone {{ ref.phone or "—" }}. Email {{ ref.email or "—" }}.</p>
+          {% set call = calls.get(ref.ref_id) %}
+          {% if call %}
+            <p class="mt-2 text-sm">
+              Last call: {{ call.outcome }}{% if call.ended_reason %} · Vapi ended reason <code>{{ call.ended_reason }}</code>{% endif %}
+              <span class="text-mute">· attempt {{ call.attempts }} · {{ call.started_at }}{% if call.override %} · rang outside the call window ({{ call.override }}){% endif %}</span>
+            </p>
+            {% if call.next_retry %}<p class="text-sm">Next retry {{ call.next_retry }}</p>{% endif %}
+          {% endif %}
           {% if assessment %}
             <ul class="mt-2 text-sm text-mute list-disc pl-5">
               {% for reason in assessment.source_reasons %}<li>{{ reason }}</li>{% endfor %}
@@ -111,12 +119,12 @@
               </select>
               <button class="bg-tide text-paper px-3 py-1.5 text-sm" type="submit">Run interview</button>
             </form>
-            {% if live_mode and ref.status == "scheduled" %}
-              <form method="post" action="/references/{{ ref.ref_id }}/call" class="mt-2">
-                <button class="border border-ink px-3 py-1.5 text-sm" type="submit">Place live call now</button>
-                <span class="ml-2 text-xs text-mute">Rings {{ test_phone() }} through Vapi</span>
-              </form>
-            {% endif %}
+          {% endif %}
+          {% if live_mode and not terminal and ref.status in ["scheduled", "contacted", "collected"] %}
+            <form method="post" action="/references/{{ ref.ref_id }}/call" class="mt-2">
+              <button class="border border-ink px-3 py-1.5 text-sm" type="submit">Place live call now</button>
+              <span class="ml-2 text-xs text-mute">Rings {{ test_phone() }} through Vapi{% if not window_open %}, outside the call window; no-answer retries will ring outside it too{% endif %}</span>
+            </form>
           {% endif %}
         </article>
       {% else %}

@@ -263,6 +263,42 @@ def test_call_payload_enables_vapi_voicemail_detection(monkeypatch):
     assert build_call_payload(system_prompt="p", opening="o", metadata={})["assistant"]["voicemailDetection"] == "off"
 
 
+# ---- 4. Desk shows the last call and the next retry ----
+
+
+def _reference_card(html: str, name: str) -> str:
+    start = html.index(f">{name}</h3>")
+    return html[start : html.index("</article>", start)]
+
+
+def test_desk_shows_last_call_outcome_ended_reason_and_next_retry(saturday, monkeypatch):
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        check_id = dana.check_id
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        start_call(session, dana.ref_id, force=True)
+        handle_vapi_event(session, _report("vapi-1", "customer-did-not-answer"))
+    card = _reference_card(TestClient(app).get(f"/checks/{check_id}").text, "Dana Cole")
+    assert "Last call: no answer" in card
+    assert "customer-did-not-answer" in card
+    assert "outside the call window (operator)" in card
+    assert "Next retry" in card and "01:00:30 UTC" in card
+    assert "Last call" not in _reference_card(TestClient(app).get(f"/checks/{check_id}").text, "Chris Hale")
+
+
+def test_desk_shows_an_unscored_call_as_completed_not_scored(saturday, monkeypatch):
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        check_id = dana.check_id
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        start_call(session, dana.ref_id, force=True)
+        handle_vapi_event(session, _report("vapi-1", "assistant-ended-call", [("bot", "Hi."), ("user", "I supervised her for two years.")]))
+    card = _reference_card(TestClient(app).get(f"/checks/{check_id}").text, "Dana Cole")
+    assert "Last call: completed, not scored (missing openai key)" in card
+    assert "assistant-ended-call" in card
+    assert "Next retry" not in card
+
+
 # ---- Schema upgrades keep an existing database ----
 
 
