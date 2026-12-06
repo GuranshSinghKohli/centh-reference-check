@@ -67,7 +67,7 @@ class VapiError(Exception):
 
 # The same words on every call, so they never carry a claim. On CHK-87A69062 "I was her charge nurse, her supervisor"
 # came out as "I was on time to provide you".
-SUPERVISION_TERMS = ["charge nurse", "supervisor", "supervised"]
+SUPERVISION_TERMS = ["charge nurse", "supervisor", "supervised", "med-surg", "rehire"]
 
 
 def transcriber_config(hints: list[str]) -> dict:

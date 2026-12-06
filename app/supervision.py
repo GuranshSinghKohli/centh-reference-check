@@ -48,6 +48,6 @@ def supervision_said(transcript: list[dict]) -> bool | None:
     return answer
 
 
-def supervisor_confirmed(transcript: list[dict], model_says: bool) -> bool:
-    said = supervision_said(transcript)
-    return model_says if said is None else said
+def supervisor_confirmed(transcript: list[dict]) -> bool:
+    """Only what the transcript shows: the model's reading alone is not credited, so a re-score cannot flip it."""
+    return supervision_said(transcript) is True

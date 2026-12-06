@@ -40,7 +40,8 @@ PENALTIES = [
     ("identity", "Identity does not match the candidate's listing", -40, "identity does not match"),
     ("unanswered", "Required question not answered", -UNANSWERED_POINTS, "required question not answered"),
 ]
-MISSES = {"dates": "recalled dates do not overlap", "title": "recalled title does not match"}
+SUPERVISION_NOT_CONFIRMED = "Not credited: supervision not confirmed in the transcript"
+MISSES = {"dates": "recalled dates do not overlap", "title": "recalled title does not match", "supervisor": "supervision not confirmed"}
 
 
 def score_breakdown(reasons: list[str]) -> list[dict]:
@@ -48,7 +49,7 @@ def score_breakdown(reasons: list[str]) -> list[dict]:
     lowered = [reason.lower() for reason in reasons or []]
 
     def said(text: str) -> str | None:
-        return next((reason for reason in lowered if text in reason), None)
+        return next((reason for reason in reasons or [] if text in reason.lower()), None)
 
     rows = []
     for rule_id, label, points, text in RULES:
@@ -124,6 +125,8 @@ def score_source(
     if supervisor_confirmed:
         score += 15
         reasons.append("+15 supervisor confirmed on the call")
+    else:
+        reasons.append(SUPERVISION_NOT_CONFIRMED)
     if email_domain_matches_org is True:
         score += 15
         reasons.append("+15 work email domain matches the organization")

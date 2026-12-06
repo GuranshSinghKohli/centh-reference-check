@@ -79,6 +79,8 @@ class InterviewExtract(BaseModel):
 class RedactionItem(BaseModel):
     category: str
     t_seconds: float
+    # Used in memory to redact only that span; never stored.
+    phrase: str
 
 
 class RedactionList(BaseModel):
@@ -95,6 +97,7 @@ class LLMError(Exception):
 
 Model = TypeVar("Model", bound=BaseModel)
 ATTEMPTS = 2
+SEED = 7
 
 
 def _client():
@@ -131,6 +134,9 @@ def _parse(system: str, user: str, response_format: type[Model]) -> Model:
                 model=_model(),
                 messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
                 response_format=response_format,
+                # The same transcript must score the same on every re-score.
+                temperature=0,
+                seed=SEED,
             )
             message = completion.choices[0].message
             if getattr(message, "refusal", None):
@@ -212,12 +218,13 @@ def draft_narrative_llm(packet: str) -> str:
 
 def redact_with_llm(transcript: list[dict]) -> list[dict]:
     parsed = _parse(
-        "Identify protected information a reference volunteered: medical or disability, "
+        "Identify protected characteristics of the CANDIDATE that a reference volunteered: medical or disability, "
         "pregnancy or family status, age, religion, race or ethnicity, national origin, "
-        "sexual orientation, gender identity, marital status, workers' compensation, or "
-        "union activity, about the candidate or a coworker. A patient's condition (a pregnant patient, a patient with kidney "
-        "problems, a patient after surgery) is clinical work, not protected information. "
-        "Return only the category and the timestamp. Do not quote the words.",
+        "sexual orientation, gender identity, marital status, workers' compensation, or union activity. "
+        "A patient's condition (a pregnant patient, a wrong dose for a kidney patient, a patient after surgery) is "
+        "clinical work the candidate did, never protected information; do not return it. "
+        "For each item return the category, the timestamp of the line, and phrase: the shortest words from that line that "
+        "carry the protected fact, copied exactly.",
         _transcript_lines(transcript),
         RedactionList,
     )

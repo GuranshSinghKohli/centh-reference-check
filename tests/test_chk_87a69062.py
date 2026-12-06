@@ -164,7 +164,7 @@ def test_the_agent_confirms_an_unclear_supervision_answer_and_the_transcriber_is
     prompt = build_assistant_prompt(load_client("sunrise_staffing"), candidate_name="Elena Park", reference_name="Dana Cole")
     assert "Just to confirm, were you Elena Park's supervisor? A yes or no is fine." in prompt
     monkeypatch.delenv("VAPI_TRANSCRIBER_MODEL", raising=False)
-    assert {"charge nurse", "supervisor"} <= set(transcriber_config(["Elena Park"])["keyterm"])
+    assert {"supervisor", "charge nurse", "supervised", "med-surg", "rehire"} <= set(transcriber_config(["Elena Park"])["keyterm"])
 
 
 # ---- 2. Examples: a patient's condition is not redacted, and each example counts ----
@@ -177,6 +177,37 @@ def test_a_pregnant_patient_is_clinical_work_and_her_examples_line_is_kept():
     assert scrub_plain("She was pregnant last spring.") == "[redacted]"
     assert scrub_plain("She went on maternity leave.") == "[redacted]"
     assert scrub_plain("She had surgery in May.") == "[redacted]"
+
+
+def test_a_patients_dose_is_work_but_her_own_surgery_is_redacted_and_only_that_sentence():
+    from app.guardrail import detect_redactions, scrub_plain, scrub_transcript
+
+    assert scrub_plain("She caught a wrong dose for a kidney patient.") == "She caught a wrong dose for a kidney patient."
+    assert scrub_plain("She was out for her own surgery.") == "[redacted]"
+    transcript = [
+        {"t_seconds": 0, "speaker": "agent", "text": "Could you give me a concrete situation?"},
+        {"t_seconds": 2, "speaker": "reference", "text": "She caught a wrong dose for a kidney patient. She was out for her own surgery in May."},
+    ]
+    hits = detect_redactions(transcript, allow_llm=False)
+    assert [item["category"] for item in hits] == ["medical"]
+    assert scrub_transcript(transcript, hits)[1]["text"] == "She caught a wrong dose for a kidney patient. [redacted]"
+
+
+def test_the_models_redaction_removes_only_its_phrase_and_never_a_patients_condition(monkeypatch):
+    from app.guardrail import detect_redactions, scrub_transcript
+
+    transcript = [
+        {"t_seconds": 0, "speaker": "agent", "text": "What should we know about how she handles medications?"},
+        {"t_seconds": 2, "speaker": "reference", "text": "She caught a wrong dose for a kidney patient. She takes insulin herself, so she knows."},
+    ]
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(llm, "redact_with_llm", lambda transcript: [
+        {"category": "medical", "t_seconds": 2, "phrase": "a wrong dose for a kidney patient"},
+        {"category": "medical", "t_seconds": 2, "phrase": "takes insulin herself"},
+    ])
+    hits = detect_redactions(transcript)
+    assert hits == [{"category": "medical", "t_seconds": 2.0, "phrases": ["takes insulin herself"]}]
+    assert scrub_transcript(transcript, hits)[1]["text"] == "She caught a wrong dose for a kidney patient. [redacted]"
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -242,14 +273,18 @@ def test_a_partial_name_is_not_a_contradiction(said, result):
 # ---- Re-score from transcript ----
 
 
-def test_rescore_reruns_scoring_report_and_ats_from_the_stored_transcripts_without_calling(live, saturday, monkeypatch):  # noqa: F811
+def test_rescore_reruns_scoring_report_and_ats_without_calling_and_the_models_yes_alone_earns_no_supervisor_credit(live, saturday, monkeypatch):  # noqa: F811
+    """The re-score reruns everything from the stored transcripts without placing a call or sending a text.
+
+    Supervisor credit used to fall back to the model's reading when the transcript was unclear, so the same check
+    flipped between re-scores. Now only the transcript counts: these garbled answers say no supervision words and no
+    yes to the supervision question, so the model's yes earns nothing and the breakdown says why."""
     check_id = live()
     with get_session() as session:
         placed = len(saturday)
         sms = len(session.exec(select(Message).where(Message.check_id == check_id)).all())
         ats = len(session.exec(select(AtsOutbox).where(AtsOutbox.check_id == check_id)).all())
         attempts = len(session.exec(select(CallAttempt)).all())
-    # Re-extraction now reads the supervision answer the way the references gave it.
     monkeypatch.setattr(llm, "extract_interview_llm", lambda transcript, ids: _extract(_who(transcript)).model_copy(update={"supervisor_confirmed": True}))
 
     response = TestClient(app).post(f"/api/checks/{check_id}/rescore")
@@ -258,7 +293,10 @@ def test_rescore_reruns_scoring_report_and_ats_from_the_stored_transcripts_witho
     assert response.json()["message"] == "Re-scored from the transcripts: high source, positive signal, CLEAR"
     with get_session() as session:
         check = session.get(Check, check_id)
-        assert {_points(check, name, "supervisor") for name in NAMES.values()} == {"15/15"}
+        assert {_points(check, name, "supervisor") for name in NAMES.values()} == {"0/15"}
+        for name in NAMES.values():
+            supervisor = next(item for item in score_breakdown(_row(check, name)["source_reasons"]) if item["id"] == "supervisor")
+            assert supervisor["note"] == "Not credited: supervision not confirmed in the transcript"
         assert len(saturday) == placed
         assert len(session.exec(select(Message).where(Message.check_id == check_id)).all()) == sms
         assert len(session.exec(select(CallAttempt)).all()) == attempts

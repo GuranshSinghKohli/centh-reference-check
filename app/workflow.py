@@ -1230,7 +1230,7 @@ def _score_call(
     clean = scrub_transcript(transcript, redactions)
     findings = [item.model_dump() for item in extract.findings]
     example_count = count_examples([item.quote for item in extract.concrete_examples], transcript)
-    supervisor = supervisor_confirmed(transcript, extract.supervisor_confirmed)
+    supervisor = supervisor_confirmed(transcript)
     equals, ring = _contact_risk(session, ref, candidate)
     if equals:
         _flag(check, "self_contact")

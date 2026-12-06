@@ -33,8 +33,34 @@ CLINICAL = re.compile(
 )
 
 
+PATIENT = re.compile(r"\bpatients?\b", re.I)
+SENTENCE = re.compile(r"(?<=[.!?])\s+")
+
+
 def _protected(text: str, pattern: re.Pattern[str]) -> bool:
     return bool(pattern.search(CLINICAL.sub(" ", text)))
+
+
+def _words(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def _redact_spans(text: str, phrases: list[str]) -> str:
+    """Redact only the sentences that carry a protected fact about the candidate; keep the rest of the answer.
+
+    A model-flagged phrase that cannot be found in the line redacts the whole line: when unsure, redact."""
+    wanted = [_words(phrase) for phrase in phrases if _words(phrase)]
+    sentences = SENTENCE.split(text)
+    if any(not any(phrase in _words(sentence) for sentence in sentences) for phrase in wanted):
+        return "[redacted]"
+    kept: list[str] = []
+    for sentence in sentences:
+        if any(_protected(sentence, pattern) for _, pattern in PATTERNS) or any(phrase in _words(sentence) for phrase in wanted):
+            if not kept or kept[-1] != "[redacted]":
+                kept.append("[redacted]")
+        else:
+            kept.append(sentence)
+    return " ".join(kept)
 
 
 def _keyword_hits(transcript: list[dict]) -> list[dict]:
@@ -66,35 +92,58 @@ def _llm_hits(transcript: list[dict]) -> list[dict]:
 
 
 def detect_redactions(transcript: list[dict], *, allow_llm: bool = True) -> list[dict]:
+    """One hit per category and line. Model hits carry the phrases to redact, in memory only."""
     hits = _keyword_hits(transcript)
     if allow_llm:
-        seen = {(item["category"], round(float(item["t_seconds"]), 1)) for item in hits}
+        by_key = {(item["category"], round(float(item["t_seconds"]), 1)): item for item in hits}
         for item in _llm_hits(transcript):
             category = item.get("category")
             if category not in PROTECTED_CATEGORIES:
                 continue
+            phrase = (item.get("phrase") or "").strip()
+            # A patient's condition is the candidate's clinical work, whatever the model thought.
+            if phrase and (CLINICAL.search(phrase) or PATIENT.search(phrase)):
+                continue
             stamp = float(item.get("t_seconds") or 0)
-            key = (category, round(stamp, 1))
-            if key not in seen:
-                seen.add(key)
-                hits.append({"category": category, "t_seconds": stamp})
+            hit = by_key.setdefault((category, round(stamp, 1)), {"category": category, "t_seconds": stamp})
+            if hit not in hits:
+                hits.append(hit)
+            if phrase:
+                hit.setdefault("phrases", []).append(phrase)
+            else:
+                hit["whole_line"] = True
     return hits
 
 
 def scrub_transcript(transcript: list[dict], redactions: list[dict]) -> list[dict]:
-    stamps = {round(float(item["t_seconds"]), 1) for item in redactions}
+    """Keyword hits are found again sentence by sentence; a model hit redacts the sentence holding its phrase,
+    or the whole line when it came without one."""
+    phrases: dict[float, list[str]] = {}
+    whole: set[float] = set()
+    for item in redactions:
+        stamp = round(float(item["t_seconds"]), 1)
+        phrases.setdefault(stamp, []).extend(item.get("phrases") or [])
+        if item.get("whole_line"):
+            whole.add(stamp)
     cleaned = []
     for line in transcript:
         stamp = round(float(line.get("t_seconds") or 0), 1)
         text = line.get("text") or ""
-        protected = stamp in stamps or any(_protected(text, pattern) for _, pattern in PATTERNS)
-        cleaned.append({**line, "text": "[redacted]" if protected else text})
+        keyword = any(_protected(text, pattern) for _, pattern in PATTERNS)
+        if stamp in whole or (stamp in phrases and not phrases[stamp] and not keyword):
+            text = "[redacted]"
+        else:
+            scrubbed = _redact_spans(text, phrases.get(stamp, []))
+            missed = "[redacted]" not in scrubbed and keyword
+            text = "[redacted]" if missed else scrubbed
+        cleaned.append({**line, "text": text})
     return cleaned
 
 
 def scrub_plain(text: str | None) -> str | None:
     if text is None:
         return None
-    if any(_protected(text, pattern) for _, pattern in PATTERNS):
+    scrubbed = _redact_spans(text, [])
+    if "[redacted]" not in scrubbed and any(_protected(text, pattern) for _, pattern in PATTERNS):
         return "[redacted]"
-    return text
+    return scrubbed
