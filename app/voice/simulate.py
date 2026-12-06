@@ -10,7 +10,12 @@ def _line(t: float, speaker: str, text: str) -> dict:
     return {"t_seconds": t, "speaker": speaker, "text": text}
 
 
-def build(scenario: str, candidate: Candidate, ref: Reference) -> tuple[InterviewExtract, list[dict]]:
+def build(scenario, candidate: Candidate, ref: Reference) -> tuple[InterviewExtract, list[dict]]:
+    """scenario is a named outcome ("strong", "concerning", ...) or an app.personas.Persona."""
+    if not isinstance(scenario, str):
+        from app.personas import simulated_call
+
+        return simulated_call(scenario, candidate, ref)
     extract, transcript = _build(scenario, candidate, ref)
     if scenario == "failed":
         return extract, transcript

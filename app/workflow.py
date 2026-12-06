@@ -25,6 +25,7 @@ from app.normalize import (
     normalize_email,
     normalize_phone,
     parse_time_zone,
+    parse_year_month,
     split_date_range,
     today_from,
     years_within,
@@ -1555,9 +1556,15 @@ def contact_matches(session: Session, ref: Reference, candidate_id: str | None =
 def _attach_finding(findings: list[dict], transcript: list[dict], needle: str, claim: str) -> None:
     if not needle:
         return
+    needles = [needle.lower()]
+    year_month = parse_year_month(needle)
+    if year_month:
+        # The extract says "2016-01"; the reference said "January 2016".
+        month = calendar.month_name[year_month[1]]
+        needles += [f"{month} {year_month[0]}".lower(), f"{month[:3]} {year_month[0]}".lower()]
     for line in transcript:
         text = line.get("text") or ""
-        if needle.lower() in text.lower() and line.get("speaker") == "reference":
+        if any(item in text.lower() for item in needles) and line.get("speaker") == "reference":
             findings.append(
                 {
                     "claim": claim,
