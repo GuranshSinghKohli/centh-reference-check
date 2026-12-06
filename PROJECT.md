@@ -61,7 +61,9 @@ Stage rules:
   - Nudges on silence.
 - **Interview:**
   - Order: disclosure and consent, then spell the reference's name, then spell the organization, then blind recall, then client questions.
-  - Retries on no-answer, voicemail and early hang-up.
+  - Opening asks for the reference by name and names the client and candidate; a wrong person ends the call (`wrong_person`, flagged).
+  - Retries on no-answer and voicemail. A call that stops after the reference spoke is `interrupted`: the transcript is kept, the attempt is not counted, and the call-back asks only unanswered questions.
+  - Operator "Call again" gives an unreachable or interrupted reference one more call without changing retry limits.
 - **Report:** redact protected information, keep findings with quotes, two-axis scores, a narrative of at most five factual sentences that uses the candidate's full name; every claim restates a quoted finding.
 - **ATS:** events in `ats.send_on` go through an outbox, with retries and a payload mapper per ATS type.
 

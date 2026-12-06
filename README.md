@@ -222,7 +222,7 @@ Each entry gives what happened, then the fix.
 ## Testing
 
 ```bash
-pytest -q -rf                                 # backend: 329 tests
+pytest -q -rf                                 # backend: 372 tests
 cd frontend
 npm test && npm run typecheck && npm run lint # Vitest + Testing Library: 47 tests
 npm run e2e                                   # Playwright smoke: 3 tests
