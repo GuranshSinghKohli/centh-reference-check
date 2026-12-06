@@ -1,5 +1,5 @@
-import { PageHeader } from "@/components/page-header";
+import { CandidatesPage } from "@/features/candidates/candidates-page";
 
 export default function Page() {
-  return <PageHeader title="Candidates" />;
+  return <CandidatesPage />;
 }

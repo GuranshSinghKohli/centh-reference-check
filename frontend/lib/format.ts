@@ -65,6 +65,10 @@ export function localDateTime(iso: string | null | undefined): string {
   return new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(new Date(iso));
 }
 
+export function atsLabel(type: string): string {
+  return ({ bullhorn: "Bullhorn", vms: "VMS" } as Record<string, string>)[type] ?? humanize(type);
+}
+
 export function issueLabel(issue: string): string {
   return (
     {

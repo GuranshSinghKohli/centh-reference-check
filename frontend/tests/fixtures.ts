@@ -1,4 +1,4 @@
-import type { CheckDetail, CheckRow, CheckSummary, Overview, ReferenceDetail, Rule } from "@/lib/api";
+import type { CandidateRow, CheckDetail, CheckRow, CheckSummary, ClientSummary, Overview, ReferenceDetail, Rule } from "@/lib/api";
 
 export const OVERVIEW: Overview = {
   total_checks: 6,
@@ -236,4 +236,76 @@ export const CHECK_ROWS: CheckRow[] = [
     created_at: "2026-12-02T15:00:00Z",
     updated_at: "2026-12-02T15:00:00Z",
   },
+];
+
+function client(overrides: Partial<ClientSummary>): ClientSummary {
+  return {
+    client_id: "sunrise_staffing",
+    display_name: "Sunrise Staffing",
+    eligible_stages: ["Selected", "Offer"],
+    references_required: 2,
+    require_supervisor: false,
+    max_years_since_worked_together: null,
+    candidate_channels: ["sms", "email"],
+    reference_channels: ["sms"],
+    max_collect_attempts: 3,
+    max_contact_attempts: 3,
+    max_call_attempts: 2,
+    retry_delay_minutes: 15,
+    call_window: { start_hour: 9, end_hour: 17, weekdays_only: true },
+    disclose_ai_and_recording: true,
+    questions: [{ id: "q1", text: "How do you know the candidate?", follow_up_hint: "Ask for dates", required: true }],
+    ats: { type: "bullhorn", endpoint: "http://127.0.0.1:8001/bullhorn", send_on: ["completed"] },
+    confidence: { high_min: 70, medium_min: 40 },
+    active_checks: 1,
+    total_checks: 4,
+    ...overrides,
+  };
+}
+
+export const CLIENTS: ClientSummary[] = [
+  client({}),
+  client({
+    client_id: "metro_health_vms",
+    display_name: "Metro Health VMS",
+    eligible_stages: ["Selected"],
+    references_required: 3,
+    require_supervisor: true,
+    max_years_since_worked_together: 2,
+    call_window: { start_hour: 8, end_hour: 18, weekdays_only: true },
+    ats: { type: "vms", endpoint: "http://127.0.0.1:8001/updates", send_on: ["completed", "needs_review"] },
+    active_checks: 0,
+    total_checks: 0,
+  }),
+];
+
+function candidate(overrides: Partial<CandidateRow>): CandidateRow {
+  const first = overrides.first_name ?? "Elena";
+  const last = overrides.last_name ?? "Park";
+  return {
+    candidate_id: "CAN-1001",
+    first_name: first,
+    last_name: last,
+    full_name: `${first} ${last}`,
+    role: "Registered Nurse",
+    hiring_stage: "Selected",
+    phone: "+1 202-555-0101",
+    email: "elena@example.test",
+    time_zone: "America/New_York",
+    time_zone_source: "workbook",
+    import_issues: [],
+    issues: [],
+    eligible_for: ["sunrise_staffing", "metro_health_vms"],
+    checks: [],
+    ...overrides,
+  };
+}
+
+export const CANDIDATES: CandidateRow[] = [
+  candidate({ checks: [{ check_id: "CHK-A03A49DA", client_id: "sunrise_staffing", state: "completed" }] }),
+  candidate({ candidate_id: "CAN-1006", first_name: "Nadia", last_name: "Flores", time_zone: null, issues: ["missing_time_zone"] }),
+  candidate({ candidate_id: "CAN-1007", first_name: "Alex", last_name: "Morgan", issues: ["duplicate_name"] }),
+  candidate({ candidate_id: "CAN-1010", first_name: "Noah", last_name: "Patel", phone: null, email: null, issues: ["missing_phone", "missing_email"] }),
+  candidate({ candidate_id: "CAN-1011", first_name: "Avery", last_name: "Cole", hiring_stage: "Interviewing", issues: ["ineligible_stage"], eligible_for: [] }),
+  candidate({ candidate_id: "CAN-1012", first_name: "Devon", last_name: "Price", hiring_stage: "Withdrawn", issues: ["ineligible_stage"], eligible_for: [] }),
 ];

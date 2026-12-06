@@ -6,7 +6,7 @@ import { Panel } from "@/components/panel";
 import { Pill } from "@/components/status";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import type { AtsUpdate, Finding, MessageRow, Redaction, ReferenceDetail, UnconfirmedName } from "@/lib/api";
-import { clock, humanize, localDateTime } from "@/lib/format";
+import { atsLabel, clock, humanize, localDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const FIELD_LABEL: Record<UnconfirmedName["field"], string> = {
@@ -126,7 +126,7 @@ export function MessageThread({ messages, className }: { messages: MessageRow[];
 
 export function AtsUpdates({ updates, atsType, className }: { updates: AtsUpdate[]; atsType: string; className?: string }) {
   return (
-    <Panel id="ats" title="ATS updates" description={`Status written back to the client's ${atsType === "bullhorn" ? "Bullhorn" : atsType} ATS.`} className={className}>
+    <Panel id="ats" title="ATS updates" description={`Status written back to the client's ${atsLabel(atsType)} ATS.`} className={className}>
       {updates.length === 0 ? (
         <p className="py-6 text-center text-sm text-muted-foreground">Nothing sent to the ATS yet.</p>
       ) : (
