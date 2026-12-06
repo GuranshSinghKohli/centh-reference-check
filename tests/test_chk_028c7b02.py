@@ -155,15 +155,18 @@ def _texted_in_order(session):
     return [refs[message.party] for message in texts if message.party in refs]
 
 
-def test_a_plain_reply_still_goes_to_the_most_recently_texted_reference():
+def test_a_plain_reply_with_two_references_waiting_asks_which_one():
+    from tests.test_live_call_fixes import _last_text
+
     from app.channels.sms import test_phone
     from app.workflow import handle_inbound_sms
 
     with get_session() as session:
         first, last = _texted_in_order(session)
         handle_inbound_sms(session, test_phone(), "Now")
-        assert session.get(Reference, last.ref_id).status == "scheduled"
+        assert session.get(Reference, last.ref_id).status == "contacted"
         assert session.get(Reference, first.ref_id).status == "contacted"
+        assert "Which one are you?" in _last_text(session, last)
 
 
 def test_a_reply_that_names_a_waiting_reference_goes_to_that_reference():
@@ -185,5 +188,5 @@ def test_calling_you_now_names_the_reference_being_called():
 
     with get_session() as session:
         first, last = _texted_in_order(session)
-        handle_inbound_sms(session, test_phone(), "now")
+        handle_inbound_sms(session, test_phone(), f"{last.name.split()[0]}, now")
         assert _last_text(session, last).startswith(f"Great, {last.name.split()[0]} — calling you now.")

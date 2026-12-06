@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -19,7 +20,7 @@ _WEEKDAYS = {
     "saturday": 5,
     "sunday": 6,
 }
-_NOW = re.compile(r"\b(now|right now|anytime|any time|i'm free|im free|free now|call me)\b", re.I)
+_NOW = re.compile(r"\b(now|right now|ready|go ahead|anytime|any time|i'm free|im free|free now|call me)\b", re.I)
 
 
 def zone(name: str | None) -> ZoneInfo:
@@ -68,21 +69,29 @@ def next_window_open(moment: datetime, tz_name: str | None, window: CallWindow) 
 
 
 def _parse_clock(text: str) -> tuple[int, int] | None:
-    match = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b", text, re.I)
+    parsed = _parse_clock_detail(text)
+    return parsed[:2] if parsed else None
+
+
+def _parse_clock_detail(text: str) -> tuple[int, int, bool] | None:
+    """(hour, minute, assumed_pm). A bare 1-7 with no am/pm is read as the afternoon."""
+    match = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?(?![\d/])", text, re.I)
     if not match:
         return None
     hour = int(match.group(1))
     minute = int(match.group(2) or 0)
-    meridiem = (match.group(3) or "").lower()
+    meridiem = (match.group(3) or "").lower().replace(".", "")
+    assumed = False
     if meridiem == "pm" and hour < 12:
         hour += 12
     if meridiem == "am" and hour == 12:
         hour = 0
-    if not meridiem and hour < 8:
+    if not meridiem and 1 <= hour < 8:
         hour += 12
+        assumed = True
     if hour > 23 or minute > 59:
         return None
-    return hour, minute
+    return hour, minute, assumed
 
 
 def wants_now(body: str) -> bool:
@@ -135,18 +144,140 @@ def slot_for_reply(
     moment: datetime | None = None,
 ) -> tuple[datetime, str]:
     """Choose when to call. 'now' inside the window waits about a minute."""
-    moment = moment or now()
-    if wants_now(body):
-        if within_window(moment, tz_name, window):
-            soon = moment + timedelta(minutes=1)
-            if within_window(soon, tz_name, window):
-                return soon, "call_me_now"
-        opened = next_window_open(moment, tz_name, window)
-        return opened, "next_window"
-    requested = parse_requested_time(body, tz_name, moment)
-    if requested is None:
+    slot = interpret_reply(body, tz_name, window, moment)
+    return slot.when, slot.reason
+
+
+@dataclass
+class Slot:
+    when: datetime
+    # call_me_now, requested, next_window (now, outside hours), moved_into_window (asked for outside hours), past
+    reason: str
+    # How a loose phrase was read, said back in the confirmation so nothing is guessed silently.
+    note: str | None = None
+
+
+_MONTHS = {name: index for index, name in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], start=1)}
+_MONTH_DAY = re.compile(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b", re.I)
+_RELATIVE = re.compile(r"\bin\s+(half an|an?|one|\d+(?:\.\d+)?)\s*(minutes?|mins?|m|hours?|hrs?|h)\b", re.I)
+_NEXT_WEEK = re.compile(r"\bnext week\b|\b(?:can['’]?t|cannot|can not|not|busy)\b.*\bthis week\b", re.I)
+_PAST_DAY = re.compile(r"\b(yesterday|last night)\b", re.I)
+_DAY_WORD = re.compile(r"\b(today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", re.I)
+
+
+def _parts_of_day(window: CallWindow) -> list[tuple[re.Pattern, tuple[int, int]]]:
+    return [
+        (re.compile(r"\b(?:any ?time|whenever)\b", re.I), (window.start_hour, 0)),
+        (re.compile(r"\bafter lunch\b|\blunch(?:time)?\b", re.I), (13, 0)),
+        (re.compile(r"\bend of (?:the )?day\b|\beod\b|\blate afternoon\b", re.I), (max(window.end_hour - 1, window.start_hour), 0)),
+        (re.compile(r"\bmorning\b", re.I), (10, 0)),
+        (re.compile(r"\bafternoon\b", re.I), (14, 0)),
+        (re.compile(r"\b(?:evening|tonight)\b", re.I), (18, 0)),
+    ]
+
+
+def _short(moment: datetime, tz: ZoneInfo) -> str:
+    local = as_utc(moment).astimezone(tz)
+    hour = local.strftime("%I").lstrip("0") or "12"
+    return local.strftime(f"%a %b {local.day}, {hour}:%M %p")
+
+
+def _soon(moment: datetime, tz_name: str | None, window: CallWindow) -> datetime:
+    soon = moment + timedelta(minutes=1)
+    if within_window(moment, tz_name, window) and within_window(soon, tz_name, window):
+        return soon
+    return next_window_open(moment, tz_name, window)
+
+
+def interpret_reply(body: str, tz_name: str | None, window: CallWindow, moment: datetime | None = None) -> Slot:
+    """Read a reference's reply into a call time. Raises ValueError when the reply has no time in it."""
+    moment = as_utc(moment or now())
+    tz = zone(tz_name)
+    local_now = moment.astimezone(tz)
+    text = body.strip()
+
+    if relative := _RELATIVE.search(text):
+        amount_text = relative.group(1).lower()
+        amount = 0.5 if amount_text == "half an" else 1.0 if amount_text in {"a", "an", "one"} else float(amount_text)
+        unit = relative.group(2).lower()
+        delta = timedelta(minutes=amount) if unit.startswith("m") else timedelta(hours=amount)
+        return _fit(moment + delta, tz_name, window, "requested", None, moment)
+
+    if _PAST_DAY.search(text) and not _DAY_WORD.search(text):
+        return Slot(_soon(moment, tz_name, window), "past")
+
+    if _NEXT_WEEK.search(text):
+        monday = local_now.date() + timedelta(days=7 - local_now.weekday())
+        when = datetime(monday.year, monday.month, monday.day, window.start_hour, tzinfo=tz)
+        return Slot(when.astimezone(timezone.utc), "requested", f'We read that as next week: {_short(when, tz)}, the start of our calling hours.')
+
+    target_day = None
+    day_named = False
+    remainder = text
+    if date_match := _MONTH_DAY.search(text):
+        month = _MONTHS[date_match.group(1).lower()[:3]]
+        day = int(date_match.group(2))
+        try:
+            target_day = local_now.date().replace(month=month, day=day)
+        except ValueError:
+            target_day = None
+        if target_day is not None and target_day < local_now.date():
+            target_day = target_day.replace(year=target_day.year + 1)
+        remainder = text[: date_match.start()] + " " + text[date_match.end() :]
+        day_named = target_day is not None
+
+    clock = _parse_clock_detail(remainder)
+    phrase = None
+    if clock is None:
+        for pattern, hour_minute in _parts_of_day(window):
+            if found := pattern.search(remainder):
+                phrase = found.group(0)
+                clock = (*hour_minute, False)
+                break
+
+    if not day_named and re.search(r"\btomorrow\b", text, re.I):
+        target_day = local_now.date() + timedelta(days=1)
+        day_named = True
+    elif not day_named:
+        for name, index in _WEEKDAYS.items():
+            if re.search(rf"\b{name}\b", text, re.I):
+                hour, minute = clock[:2] if clock else (10, 0)
+                delta = (index - local_now.weekday()) % 7
+                if delta == 0 and (hour, minute) <= (local_now.hour, local_now.minute):
+                    delta = 7
+                target_day = local_now.date() + timedelta(days=delta)
+                day_named = True
+                break
+
+    if clock is None and not day_named:
+        if wants_now(text):
+            soon = _soon(moment, tz_name, window)
+            return Slot(soon, "call_me_now" if soon - moment <= timedelta(minutes=1) else "next_window")
         raise ValueError("no time found")
-    if within_window(requested, tz_name, window):
-        return requested, "requested"
-    opened = next_window_open(requested, tz_name, window)
-    return opened, "moved_into_window"
+
+    hour, minute, assumed = clock or (10, 0, False)
+    if clock is None:
+        phrase = "no time given"
+    day = target_day or local_now.date()
+    when = datetime(day.year, day.month, day.day, hour, minute, tzinfo=tz)
+    note = None
+    if phrase == "no time given":
+        note = f"No time was given, so we picked {_short(when, tz)}."
+    elif phrase:
+        quoted = text if re.match(r"any|whenever", phrase, re.I) else phrase
+        note = f'We read "{quoted}" as {_short(when, tz)}.'
+    elif assumed:
+        said = re.search(r"\d{1,2}(?::\d{2})?", remainder).group(0)
+        note = f'We read "{said}" as {when.strftime("%-I:%M %p")}.'
+    if when.astimezone(timezone.utc) <= moment:
+        if day_named:
+            return Slot(_soon(moment, tz_name, window), "past", note)
+        when = when + timedelta(days=1)
+        return _fit(when.astimezone(timezone.utc), tz_name, window, "past", note, moment)
+    return _fit(when.astimezone(timezone.utc), tz_name, window, "requested", note, moment)
+
+
+def _fit(when: datetime, tz_name: str | None, window: CallWindow, reason: str, note: str | None, moment: datetime) -> Slot:
+    if within_window(when, tz_name, window):
+        return Slot(when, reason, note)
+    return Slot(next_window_open(when, tz_name, window), "past" if reason == "past" else "moved_into_window", note)

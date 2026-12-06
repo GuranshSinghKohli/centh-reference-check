@@ -10,6 +10,7 @@ SIGNAL_RANK = {"positive": 2, "mixed": 1, "concerning": 0}
 LEVEL_RANK = {"high": 2, "medium": 1, "low": 0}
 MAX_POINTS = 100
 TITLE_POINTS = 15
+UNANSWERED_POINTS = 10
 
 
 @dataclass
@@ -37,6 +38,7 @@ PENALTIES = [
     ("self_contact", "Reference contact matches the candidate", -40, "reference contact matches the candidate"),
     ("ring", "Reference contact used across candidates", -30, "reference contact is used across candidates"),
     ("identity", "Identity does not match the candidate's listing", -40, "identity does not match"),
+    ("unanswered", "Required question not answered", -UNANSWERED_POINTS, "required question not answered"),
 ]
 MISSES = {"dates": "recalled dates do not overlap", "title": "recalled title does not match"}
 
@@ -58,8 +60,8 @@ def score_breakdown(reasons: list[str]) -> list[dict]:
             miss = said(MISSES[rule_id]) if rule_id in MISSES else None
             rows.append({"id": rule_id, "label": label, "possible": points, "earned": 0, "status": "missed", "note": miss})
     for rule_id, label, points, text in PENALTIES:
-        if said(text):
-            rows.append({"id": rule_id, "label": label, "possible": 0, "earned": points, "status": "penalty", "note": None})
+        if count := sum(text in reason and reason.startswith("-") for reason in lowered):
+            rows.append({"id": rule_id, "label": label, "possible": 0, "earned": points * count, "status": "penalty", "note": None})
     return rows
 
 
@@ -93,6 +95,7 @@ def score_source(
     equals_candidate_contact: bool,
     reference_ring: bool,
     identity_mismatch: bool = False,
+    unanswered: list[str] | tuple[str, ...] = (),
     high_min: int = 70,
     medium_min: int = 40,
 ) -> SourceScore:
@@ -143,6 +146,9 @@ def score_source(
     if identity_mismatch:
         score -= 40
         reasons.append("-40 identity does not match the candidate's listing")
+    for question_id in unanswered:
+        score -= UNANSWERED_POINTS
+        reasons.append(f"-{UNANSWERED_POINTS} required question not answered: {question_id}")
 
     bounded = max(0, min(100, score))
     level = level_for(bounded, high_min, medium_min)
@@ -180,9 +186,11 @@ def score_signal(
         if would_rehire == "no":
             reasons.append("would not rehire")
         return "concerning", reasons
-    if would_rehire == "hesitant" or mostly_generic:
+    if would_rehire in {"hesitant", "unknown"} or mostly_generic:
         if would_rehire == "hesitant":
             reasons.append("hesitant on rehire")
+        if would_rehire == "unknown":
+            reasons.append("rehire not answered")
         if mostly_generic:
             reasons.append("answers stayed generic")
         return "mixed", reasons

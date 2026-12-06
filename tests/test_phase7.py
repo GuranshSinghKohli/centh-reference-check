@@ -37,7 +37,7 @@ def test_reply_without_a_code_reaches_the_candidate_on_that_phone():
         assert check_for(session, "sunrise_staffing", "CAN-1001").state == "awaiting_references"
 
 
-def test_reply_on_a_shared_phone_goes_to_the_most_recent_open_conversation():
+def test_reply_on_a_shared_phone_asks_which_reference_until_only_one_is_waiting():
     config = load_client("sunrise_staffing")
     with get_session() as session:
         import_workbook(session, "sunrise_staffing")
@@ -47,7 +47,10 @@ def test_reply_on_a_shared_phone_goes_to_the_most_recent_open_conversation():
         assert first.status == second.status == "contacted"
 
         handle_inbound_sms(session, TEST_PHONE, "I'm free now")
+        assert session.get(Reference, first.ref_id).status == "contacted"
+        assert session.get(Reference, second.ref_id).status == "contacted"
 
+        handle_inbound_sms(session, TEST_PHONE, f"{second.name.split()[0]} here, I'm free now")
         assert session.get(Reference, second.ref_id).status == "scheduled"
         assert session.get(Reference, first.ref_id).status == "contacted"
 

@@ -73,11 +73,15 @@ def enqueue(session: Session, check: Check, config: ClientConfig) -> AtsOutbox |
     candidate = session.get(Candidate, check.candidate_id)
     if candidate is None:
         return None
+    payload = build_payload(config, check, candidate)
+    earlier = session.exec(select(AtsOutbox).where(AtsOutbox.check_id == check.check_id, AtsOutbox.event == check.state)).first()
+    if earlier is not None:
+        payload["update"] = True
     row = AtsOutbox(
         check_id=check.check_id,
         client_id=check.client_id,
         event=check.state,
-        payload=build_payload(config, check, candidate),
+        payload=payload,
         delivered=False,
         attempts=0,
     )
