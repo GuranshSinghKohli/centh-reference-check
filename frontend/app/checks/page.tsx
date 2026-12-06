@@ -1,5 +1,5 @@
-import { PageHeader } from "@/components/page-header";
+import { ChecksPage } from "@/features/checks/checks-page";
 
 export default function Page() {
-  return <PageHeader title="Checks" />;
+  return <ChecksPage />;
 }

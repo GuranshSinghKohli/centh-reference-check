@@ -1,0 +1,122 @@
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+
+import { CheckDetailPage } from "@/features/checks/check-detail";
+
+import { checkDetail, reference } from "../fixtures";
+import { META, mockApi, renderWithProviders } from "../utils";
+
+const ID = "CHK-04C6DDCE";
+
+function setup(detail = checkDetail(), extra: Parameters<typeof mockApi>[0] = [], mode: "live" | "simulated" = "simulated") {
+  const api = mockApi([{ path: "/api/meta", body: { ...META, mode } }, { path: `/api/checks/${ID}`, body: detail }, ...extra]);
+  renderWithProviders(<CheckDetailPage id={ID} />);
+  return api;
+}
+
+describe("check detail", () => {
+  it("shows the two scores apart, with the result and the weakest source's share of achievable", async () => {
+    setup();
+    const scores = (await screen.findByRole("heading", { name: "Two scores, kept apart" })).closest("section")!;
+    expect(within(scores).getByText("Source").nextSibling).toHaveTextContent("Low");
+    expect(within(scores).getByText("41% of achievable (35 of 85)")).toBeInTheDocument();
+    expect(within(scores).getByText("Signal").nextSibling).toHaveTextContent("Positive");
+    expect(within(scores).getByText("Result").nextSibling).toHaveTextContent("Review");
+    expect(within(scores).getByText(/Source is how far to trust the references/)).toBeInTheDocument();
+    expect(screen.getByText("Result", { selector: "header p" }).nextSibling).toHaveTextContent("Review");
+  });
+
+  it("breaks the source score into earned and possible points, with N/A rules", async () => {
+    setup();
+    const table = await screen.findByRole("table", { name: "Score breakdown for Dana Cole" });
+    const points = (label: string) => within(table).getByRole("rowheader", { name: new RegExp(label) }).nextSibling;
+    expect(points("Relationship confirmed")).toHaveTextContent("20/20");
+    expect(points("Recalled dates overlap")).toHaveTextContent("0/20");
+    expect(points("Recalled title matches")).toHaveTextContent("N/A");
+    expect(points("Source score")).toHaveTextContent("35/85");
+    expect(within(table.closest("article")!).getByText("no red flag, and they would rehire")).toBeInTheDocument();
+  });
+
+  it("ties each finding to its quote, timestamp, and verify flag", async () => {
+    setup();
+    const evidence = (await screen.findByRole("heading", { name: "Evidence" })).closest("section")!;
+    expect(within(evidence).getByText("Recalled dates do not overlap the dates the candidate claimed.")).toBeInTheDocument();
+    expect(within(evidence).getByText("“We worked together from January 2016 until June 2018.”")).toBeInTheDocument();
+    expect(within(evidence).getByText("00:08")).toBeInTheDocument();
+    expect(within(evidence).getByText(/Verify: the reference's recall disagrees/)).toBeInTheDocument();
+  });
+
+  it("shows a redaction as a placeholder, never the redacted words", async () => {
+    const user = userEvent.setup();
+    setup();
+    const evidence = (await screen.findByRole("heading", { name: "Evidence" })).closest("section")!;
+    expect(within(evidence).getByText((_, el) => el?.tagName === "SPAN" && el.textContent === "1 item redacted: medical @ 01:42")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Transcript \(2 lines\)/ }));
+    expect(screen.getByText("Anything else we should know?")).toBeInTheDocument();
+    expect(screen.getByText("Redacted")).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("[redacted]");
+  });
+
+  it("badges an unconfirmed name with the letters the reference spelled", async () => {
+    setup();
+    const chris = await screen.findByRole("article", { name: "Chris Hale" });
+    expect(within(chris).getByText("Name unconfirmed")).toBeInTheDocument();
+    expect(within(chris).getAllByText("C-H-R-I-S H-A-L-L").length).toBeGreaterThan(0);
+    const dana = screen.getByRole("article", { name: "Dana Cole" });
+    expect(within(dana).getByText("Name confirmed")).toBeInTheDocument();
+    expect(within(dana).queryByText("Name unconfirmed")).not.toBeInTheDocument();
+  });
+
+  it("shows the API's refusal as an error toast when a live call is refused", async () => {
+    const user = userEvent.setup();
+    const detail = checkDetail({
+      check: { state: "scheduled", terminal: false, overall_recommendation: null },
+      references: [reference({ status: "scheduled", can_call: true, assessment: null })],
+    });
+    const { calls } = setup(detail, [{ method: "POST", path: "/api/references/ref-dana/call", status: 409, body: { detail: "No call placed: the check is completed" } }], "live");
+    await user.click(await screen.findByRole("button", { name: "Place live call now" }));
+    expect(await screen.findByText("No call placed: the check is completed")).toBeInTheDocument();
+    expect(calls.some((call) => call.method === "POST" && call.path === "/api/references/ref-dana/call")).toBe(true);
+  });
+
+  it("disables the live call button in simulated mode", async () => {
+    setup(checkDetail({ check: { state: "scheduled", terminal: false }, references: [reference({ status: "scheduled", can_call: false, assessment: null })] }));
+    expect(await screen.findByRole("button", { name: "Place live call now" })).toBeDisabled();
+    expect(screen.getByText("Live calls need live mode.")).toBeInTheDocument();
+  });
+
+  it("cancels only after the confirm dialog", async () => {
+    const user = userEvent.setup();
+    const { calls } = setup(checkDetail({ check: { state: "scheduled", terminal: false, overall_recommendation: null } }), [
+      { method: "POST", path: `/api/checks/${ID}/cancel`, body: { ok: true, message: `Cancelled ${ID}`, check_id: ID, vapi_call_id: null } },
+    ]);
+    await user.click(await screen.findByRole("button", { name: "Cancel check" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Cancel this check?" });
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel check" }));
+    expect(await screen.findByText(`Cancelled ${ID}`)).toBeInTheDocument();
+    expect(calls.filter((call) => call.method === "POST").map((call) => call.path)).toEqual([`/api/checks/${ID}/cancel`]);
+  });
+
+  it("hides cancel once the check is finished", async () => {
+    setup();
+    await screen.findByRole("heading", { name: "Priya Shah" });
+    expect(screen.queryByRole("button", { name: "Cancel check" })).not.toBeInTheDocument();
+  });
+
+  it("shows where each SMS was meant to go and where it went", async () => {
+    setup();
+    const thread = (await screen.findByRole("heading", { name: "Messages" })).closest("section")!;
+    expect(within(thread).getByText("+15555550199")).toBeInTheDocument();
+    expect(within(thread).getByText("+1 202-555-0102")).toBeInTheDocument();
+  });
+
+  it("explains an unknown check", async () => {
+    mockApi([{ path: "/api/meta", body: META }, { path: `/api/checks/${ID}`, status: 404, body: { detail: `No check ${ID}` } }]);
+    renderWithProviders(<CheckDetailPage id={ID} />);
+    expect(await screen.findByText(`No check ${ID}`)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to checks" })).toHaveAttribute("href", "/checks");
+  });
+});

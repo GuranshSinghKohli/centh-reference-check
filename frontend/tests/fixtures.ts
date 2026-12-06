@@ -1,4 +1,4 @@
-import type { Overview } from "@/lib/api";
+import type { CheckDetail, CheckRow, CheckSummary, Overview, ReferenceDetail, Rule } from "@/lib/api";
 
 export const OVERVIEW: Overview = {
   total_checks: 6,
@@ -35,3 +35,205 @@ export const EMPTY_OVERVIEW: Overview = {
   time_in_stage: [],
   needs_attention: [],
 };
+
+const breakdown: Rule[] = [
+  { id: "relationship", label: "Relationship confirmed on the call", possible: 20, earned: 20, status: "earned", note: null },
+  { id: "dates", label: "Recalled dates overlap the claim", possible: 20, earned: 0, status: "missed", note: "recalled dates do not overlap the candidate's claim" },
+  { id: "title", label: "Recalled title matches the claim", possible: 0, earned: 0, status: "not_applicable", note: "no title was claimed" },
+  { id: "supervisor", label: "Supervisor confirmed on the call", possible: 15, earned: 0, status: "missed", note: null },
+  { id: "email_domain", label: "Work email domain matches the organization", possible: 15, earned: 15, status: "earned", note: null },
+  { id: "examples", label: "At least two concrete examples", possible: 15, earned: 0, status: "missed", note: null },
+];
+
+function reference(overrides: Partial<ReferenceDetail>): ReferenceDetail {
+  return {
+    ref_id: "ref-dana",
+    name: "Dana Cole",
+    relationship: "former supervisor",
+    is_supervisor: true,
+    reference_title: null,
+    organization: "Mercy General",
+    unit: "ICU",
+    claimed_title: null,
+    claimed_from: "2024-02",
+    claimed_to: "2025-11",
+    phone: "+1 202-555-7003",
+    email: "dana@mercygeneral.org",
+    status: "completed",
+    time_zone: "America/New_York",
+    identity: {
+      reference_name: { value: "Dana Cole", status: "confirmed", spelled: "D-A-N-A C-O-L-E", source: "spelled_matches_records" },
+      organization: { value: "Mercy General", status: "confirmed", spelled: null, source: "records" },
+    },
+    last_call: {
+      outcome: "completed",
+      ended_reason: "customer-ended-call",
+      override: null,
+      attempts: 1,
+      started_at: "Fri Dec 04, 10:00:00 AM EST (15:00:00 UTC)",
+      started_at_utc: "2026-12-04T15:00:00Z",
+      next_retry: null,
+      next_retry_utc: null,
+    },
+    transcript: [],
+    assessment: {
+      source_score: 35,
+      source_achievable: 85,
+      source_percent: 41,
+      source_level: "low",
+      source_reasons: [],
+      breakdown,
+      candidate_signal: "positive",
+      signal_reasons: ["no red flag, and they would rehire"],
+    },
+    ring: [],
+    can_reply: false,
+    can_interview: false,
+    can_call: false,
+    ...overrides,
+  };
+}
+
+export function checkDetail(overrides: { check?: Partial<CheckSummary>; references?: ReferenceDetail[] } = {}): CheckDetail {
+  return {
+    check: {
+      check_id: "CHK-04C6DDCE",
+      state: "completed",
+      state_reason: "report_ready",
+      flags: [],
+      source_confidence: "low",
+      candidate_signal: "positive",
+      overall_recommendation: "review",
+      narrative: "Priya Shah finished reference checks with a review recommendation.",
+      reasons: ["Dana Cole is a low-confidence source"],
+      created_at: "2026-12-04T15:00:00Z",
+      updated_at: "2026-12-04T15:00:00Z",
+      completed_at: "2026-12-04T15:00:00Z",
+      terminal: true,
+      ...overrides.check,
+    },
+    candidate: {
+      candidate_id: "CAN-1003",
+      first_name: "Priya",
+      last_name: "Shah",
+      full_name: "Priya Shah",
+      role: "Registered Nurse",
+      hiring_stage: "Offer",
+      phone: "+1 202-555-0102",
+      email: "priya@example.test",
+      time_zone: "America/New_York",
+      time_zone_source: "workbook",
+      import_issues: [],
+    },
+    client: {
+      client_id: "sunrise_staffing",
+      display_name: "Sunrise Staffing",
+      references_required: 2,
+      require_supervisor: true,
+      max_years_since_worked_together: 5,
+      candidate_channels: ["sms"],
+      reference_channels: ["sms"],
+      call_window: "9:00–17:00, weekdays",
+      ats_type: "bullhorn",
+    },
+    window_open: true,
+    zone_name: "America/New_York",
+    sample_reply: "Dana Cole | former supervisor | yes | ...",
+    stages: [
+      { state: "awaiting_references", status: "done", seconds: 600 },
+      { state: "contacting_references", status: "done", seconds: 1200 },
+      { state: "scheduled", status: "done", seconds: 0 },
+      { state: "interviewing", status: "done", seconds: 300 },
+      { state: "reporting", status: "done", seconds: 5 },
+      { state: "completed", status: "current", seconds: 60 },
+    ],
+    spans: [],
+    events: [],
+    references: overrides.references ?? [
+      reference({}),
+      reference({
+        ref_id: "ref-chris",
+        name: "Chris Hale",
+        relationship: "colleague",
+        is_supervisor: false,
+        identity: {
+          reference_name: { value: "Chris Hall", status: "unconfirmed", spelled: "C-H-R-I-S H-A-L-L", source: "spelled" },
+          organization: { value: "Mercy General", status: "confirmed", spelled: null, source: "records" },
+        },
+        transcript: [
+          { t_seconds: 96, speaker: "agent", text: "Anything else we should know?" },
+          { t_seconds: 102, speaker: "reference", text: "[redacted]" },
+        ],
+      }),
+    ],
+    findings: [
+      {
+        ref_id: "ref-dana",
+        ref_name: "Dana Cole",
+        claim: "Recalled dates do not overlap the dates the candidate claimed.",
+        quote: "We worked together from January 2016 until June 2018.",
+        t_seconds: 8,
+        sentiment: "neutral",
+        verify: ["the reference's recall disagrees with the candidate's claim"],
+      },
+    ],
+    redactions: [{ ref_id: "ref-chris", category: "medical", t_seconds: 102 }],
+    unconfirmed_names: [{ ref_id: "ref-chris", field: "reference_name", value: "Chris Hall", spelled: "C-H-R-I-S H-A-L-L" }],
+    messages: [
+      {
+        id: 1,
+        direction: "outbound",
+        channel: "sms",
+        party: "candidate",
+        party_label: "Candidate",
+        body: "Hi Priya, please reply with 2 references.",
+        address_sent_to: "+15555550199",
+        intended_address: "+1 202-555-0102",
+        status: "simulated",
+        created_at: "2026-12-04T15:00:00Z",
+      },
+    ],
+    ats_updates: [{ id: 1, event: "completed", delivered: true, attempts: 1, last_error: null, payload: { status: "Reference Check Complete" }, created_at: "2026-12-04T15:00:00Z" }],
+  };
+}
+
+export { reference };
+
+export const CHECK_ROWS: CheckRow[] = [
+  {
+    check_id: "CHK-04C6DDCE",
+    candidate_id: "CAN-1003",
+    candidate_name: "Priya Shah",
+    role: "Registered Nurse",
+    client_id: "sunrise_staffing",
+    client_name: "Sunrise Staffing",
+    state: "completed",
+    state_reason: "report_ready",
+    source_confidence: "low",
+    candidate_signal: "positive",
+    overall_recommendation: "review",
+    flags: [],
+    stuck: false,
+    age_seconds: 60,
+    created_at: "2026-12-04T15:00:00Z",
+    updated_at: "2026-12-04T15:00:00Z",
+  },
+  {
+    check_id: "CHK-STUCK001",
+    candidate_id: "CAN-1002",
+    candidate_name: "Marcus Reed",
+    role: "Staffing Coordinator",
+    client_id: "metro_health_vms",
+    client_name: "Metro Health VMS",
+    state: "awaiting_references",
+    state_reason: null,
+    source_confidence: null,
+    candidate_signal: null,
+    overall_recommendation: null,
+    flags: [],
+    stuck: true,
+    age_seconds: 200000,
+    created_at: "2026-12-02T15:00:00Z",
+    updated_at: "2026-12-02T15:00:00Z",
+  },
+];

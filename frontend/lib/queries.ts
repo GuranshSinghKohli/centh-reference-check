@@ -1,8 +1,9 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 
-import { api } from "@/lib/api";
+import { api, type ActionResult } from "@/lib/api";
 
 export const POLL_MS = 3000;
 
@@ -37,4 +38,20 @@ export function useCandidates() {
 
 export function useClients() {
   return useQuery({ queryKey: keys.clients, queryFn: api.clients, staleTime: 10_000 });
+}
+
+/** A POST that reports its outcome as a toast. The API's refusal message is shown verbatim. */
+export function useAction<T>(action: (input: T) => Promise<ActionResult>, onDone?: (result: ActionResult) => void) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: action,
+    onSuccess: (result) => {
+      toast.success(result.message);
+      onDone?.(result);
+      return client.invalidateQueries();
+    },
+    onError: (error) => {
+      toast.error(error.message);
+    },
+  });
 }

@@ -59,6 +59,12 @@ export function dateTime(iso: string | null | undefined, timeZone?: string): str
   }).format(new Date(iso));
 }
 
+/** A UTC instant in the viewer's own time zone, with the zone named. */
+export function localDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  return new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(new Date(iso));
+}
+
 export function issueLabel(issue: string): string {
   return (
     {
