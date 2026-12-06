@@ -423,3 +423,56 @@ def test_desk_breakdown_shows_title_rule_not_applicable(live_call, monkeypatch):
         refs = session.exec(select(Reference).where(Reference.check_id == check_id)).all()
         row = next(row for row in _assemble_report(session, stored, SUNRISE, refs)["references"] if row["name"] == "Dana Cole")
         assert (row["title_match"], row["title_check"]) == (None, "not applicable")
+
+
+# ---- Dashboard JSON API carries every change above ----
+
+
+def _api_reference(check_id, name):
+    body = TestClient(app).get(f"/api/checks/{check_id}").json()
+    return body, next(ref for ref in body["references"] if ref["name"] == name)
+
+
+def test_api_transcript_and_findings_show_centh_while_the_raw_transcript_is_kept(live_call):
+    extract = llm.InterviewExtract(
+        relationship_confirmed=True,
+        findings=[llm.FindingDraft(claim="Confirmed the relationship.", quote="Hi Dana, this is an AI assistant from Synth, calling for Sunrise Staffing.", t_seconds=0.0)],
+    )
+    with get_session() as session:
+        check, (chris, dana) = _refs(session)
+        live_call(session, dana, [("bot", "Hi Dana, this is an AI assistant from Synth, calling for Sunrise Staffing."), ("user", "Oh, Synth? Yes, I supervised her.")], extract)
+        check_id, ref_id = check.check_id, dana.ref_id
+    body, ref = _api_reference(check_id, "Dana Cole")
+    assert ref["transcript"][0]["text"] == "Hi Dana, this is an AI assistant from Centh, calling for Sunrise Staffing."
+    assert ref["transcript"][1]["text"] == "Oh, Synth? Yes, I supervised her."
+    assert [item["quote"] for item in body["findings"] if item["ref_id"] == ref_id] == ["Hi Dana, this is an AI assistant from Centh, calling for Sunrise Staffing."]
+    with get_session() as session:
+        stored = session.exec(select(CallAttempt).where(CallAttempt.ref_id == ref_id)).one().transcript
+        assert stored[0]["text"] == "Hi Dana, this is an AI assistant from Synth, calling for Sunrise Staffing."
+
+
+def test_api_reference_carries_its_own_title_and_the_title_rule_not_applicable(live_call, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(llm, "extract_references_llm", lambda body: _as_the_live_model_read_it())
+    extract = llm.InterviewExtract(relationship_confirmed=True, supervisor_confirmed=True, recalled_title="staff RN", recalled_from="March 2024", recalled_to="October 2025")
+    with get_session() as session:
+        check, (chris, dana) = _refs(session, reply=LIVE_REPLY)
+        live_call(session, dana, [("bot", "What was her title?"), ("user", "She was a staff RN.")], extract)
+        check_id = check.check_id
+    _, ref = _api_reference(check_id, "Dana Cole")
+    assert (ref["relationship"], ref["reference_title"], ref["is_supervisor"], ref["claimed_title"]) == ("supervisor", "charge nurse", True, None)
+    title = next(rule for rule in ref["assessment"]["breakdown"] if rule["id"] == "title")
+    assert (title["status"], title["possible"], title["note"]) == ("not_applicable", 0, "the candidate claimed no title")
+    assert ref["assessment"]["source_achievable"] == 85
+
+
+def test_api_ring_links_each_check_to_the_other():
+    with get_session() as session:
+        first = _check_with_reply(session, "CAN-1001", SHARED)
+        second = _check_with_reply(session, "CAN-1002", SHARED)
+        first_id, second_id = first.check_id, second.check_id
+    _, ref = _api_reference(second_id, "Dana Cole")
+    assert [(link["check_id"], link["candidate_id"], link["matched"]) for link in ref["ring"]] == [(first_id, "CAN-1001", "phone and email")]
+    assert ref["ring"][0]["candidate_name"] and ref["ring"][0]["used_as"] == "reference"
+    _, other = _api_reference(first_id, "Dana Cole")
+    assert [link["check_id"] for link in other["ring"]] == [second_id]
