@@ -69,6 +69,8 @@ def build_call_payload(
             "voicemailDetection": voicemail_detection(),
             "startSpeakingPlan": start_speaking_plan(),
             "stopSpeakingPlan": stop_speaking_plan(),
+            "messagePlan": idle_message_plan(),
+            "silenceTimeoutSeconds": _bounded("VAPI_SILENCE_TIMEOUT_SECONDS", 60, 10, 3600),
             "server": {"url": vapi_webhook_url(), "secret": os.environ["VAPI_WEBHOOK_SECRET"]},
             "serverMessages": ["end-of-call-report"],
             "endCallFunctionEnabled": True,
@@ -184,6 +186,26 @@ def start_speaking_plan() -> dict:
     elif smart == "vapi":
         plan["smartEndpointingPlan"] = {"provider": "vapi"}
     return plan
+
+
+def _bounded(name: str, default: float, low: float, high: float) -> float:
+    """Vapi rejects the whole call when a value is outside its range, so clamp instead."""
+    raw = (os.getenv(name) or "").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return min(max(value, low), high)
+
+
+def idle_message_plan() -> dict:
+    """After a reference goes quiet, check in instead of sitting silent until the call times out."""
+    return {
+        "idleMessages": ["Are you still there?"],
+        "idleTimeoutSeconds": _bounded("VAPI_IDLE_TIMEOUT_SECONDS", 6, 5, 60),
+        "idleMessageMaxSpokenCount": 3,
+        "idleMessageResetCountOnUserSpeechEnabled": True,
+    }
 
 
 def stop_speaking_plan() -> dict:

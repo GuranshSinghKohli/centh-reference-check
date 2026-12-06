@@ -84,8 +84,9 @@ READ_BACK = (
 
 
 PATIENCE = (
-    "Turn-taking: references often pause to think. If an answer sounds unfinished (it trails off, stops mid-sentence, "
-    "or ends with words like \"and\", \"so\", or \"um\"), say only \"Take your time\" and wait silently. "
+    "Turn-taking: when an answer is complete, thank them briefly and ask the next question right away; "
+    "never stay silent after a complete answer. Only when an answer stops mid-sentence (it ends on words like "
+    "\"and\", \"so\", \"because\", or \"um\"), or they ask for a moment, say only \"Take your time\" and wait. "
     "Never move to the next question until the current one is answered or the reference says they are done "
     "or do not know. If they start talking while you are speaking, stop and listen."
 )

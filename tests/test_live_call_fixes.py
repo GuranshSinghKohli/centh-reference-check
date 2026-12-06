@@ -96,3 +96,55 @@ def test_wrong_person_ends_the_reference_flags_the_check_and_does_not_retry(satu
     assert {ref["name"]: ref["status"] for ref in body["references"]}["Dana Cole"] == "wrong_person"
     desk = TestClient(app).get(f"/checks/{check_id}").text
     assert "wrong person" in desk
+
+
+# ---- 2. Silence ----
+
+
+def _assistant(monkeypatch, **env):
+    from app.voice.vapi import build_call_payload
+
+    monkeypatch.setenv("VAPI_PHONE_NUMBER_ID", "phone-id")
+    monkeypatch.setenv("VAPI_WEBHOOK_SECRET", "secret")
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://example.invalid")
+    for key in ("VAPI_SILENCE_TIMEOUT_SECONDS", "VAPI_IDLE_TIMEOUT_SECONDS"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    return build_call_payload(system_prompt="p", opening="o", metadata={})["assistant"]
+
+
+def test_payload_asks_are_you_still_there_after_six_seconds_and_hangs_up_after_a_minute(monkeypatch):
+    assistant = _assistant(monkeypatch)
+    assert assistant["silenceTimeoutSeconds"] == 60
+    plan = assistant["messagePlan"]
+    assert plan["idleMessages"] == ["Are you still there?"]
+    assert plan["idleTimeoutSeconds"] == 6
+    assert plan["idleMessageResetCountOnUserSpeechEnabled"] is True
+
+
+def test_silence_settings_come_from_env_and_stay_inside_vapi_limits(monkeypatch):
+    assistant = _assistant(monkeypatch, VAPI_SILENCE_TIMEOUT_SECONDS="90", VAPI_IDLE_TIMEOUT_SECONDS="8")
+    assert assistant["silenceTimeoutSeconds"] == 90
+    assert assistant["messagePlan"]["idleTimeoutSeconds"] == 8
+    assistant = _assistant(monkeypatch, VAPI_SILENCE_TIMEOUT_SECONDS="2", VAPI_IDLE_TIMEOUT_SECONDS="999")
+    assert assistant["silenceTimeoutSeconds"] == 10
+    assert assistant["messagePlan"]["idleTimeoutSeconds"] == 60
+    assistant = _assistant(monkeypatch, VAPI_SILENCE_TIMEOUT_SECONDS="soon")
+    assert assistant["silenceTimeoutSeconds"] == 60
+
+
+def test_env_example_documents_the_silence_defaults():
+    from pathlib import Path
+
+    lines = (Path(__file__).resolve().parent.parent / ".env.example").read_text().splitlines()
+    example = dict(line.split("=", 1) for line in lines if line and not line.startswith("#") and "=" in line)
+    assert example["VAPI_SILENCE_TIMEOUT_SECONDS"] == "60"
+    assert example["VAPI_IDLE_TIMEOUT_SECONDS"] == "6"
+
+
+def test_prompt_moves_on_after_a_complete_answer_and_waits_only_mid_sentence():
+    prompt = build_assistant_prompt(load_client("sunrise_staffing"), candidate_name="Elena Park", reference_name="Dana Cole")
+    assert "never stay silent after a complete answer" in prompt
+    assert "Only when an answer stops mid-sentence" in prompt
+    assert "trails off" not in prompt
