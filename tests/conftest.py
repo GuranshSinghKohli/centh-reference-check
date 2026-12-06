@@ -8,6 +8,12 @@ os.environ["SCHEDULER_ENABLED"] = "0"
 os.environ["TEST_PHONE"] = "+15555550199"
 os.environ["TEST_EMAIL"] = "refcheck-test@example.com"
 os.environ["OPENAI_API_KEY"] = ""
+# app.main loads .env without overriding, so pin every setting a developer's .env might change.
+os.environ["VAPI_CAPTURE_PAYLOADS"] = "0"
+os.environ["RETRY_DELAY_SECONDS"] = ""
+os.environ["DEMO_IGNORE_CALL_WINDOW"] = "0"
+os.environ["SPOKEN_COMPANY_NAME"] = ""
+os.environ["VAPI_VOICEMAIL_DETECTION"] = ""
 
 import pytest
 

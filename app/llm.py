@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from typing import Literal, TypeVar
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 
 class ExtractedReference(BaseModel):
@@ -44,6 +44,11 @@ class NameSpelling(BaseModel):
     confirmed: bool = False
 
 
+class QuestionAnswer(BaseModel):
+    question_id: str
+    answer: str
+
+
 class InterviewExtract(BaseModel):
     recalled_title: str | None = None
     recalled_from: str | None = None
@@ -55,8 +60,19 @@ class InterviewExtract(BaseModel):
     mostly_generic: bool = False
     concrete_examples: list[QuoteRef] = Field(default_factory=list)
     findings: list[FindingDraft] = Field(default_factory=list)
-    answers: dict[str, str] = Field(default_factory=dict)
+    # A list, not a dict: OpenAI strict structured outputs reject open-ended objects.
+    answers: list[QuestionAnswer] = Field(default_factory=list)
     name_spellings: list[NameSpelling] = Field(default_factory=list)
+
+    @field_validator("answers", mode="before")
+    @classmethod
+    def answers_from_mapping(cls, value):
+        if isinstance(value, dict):
+            return [{"question_id": key, "answer": answer} for key, answer in value.items()]
+        return value
+
+    def answer_map(self) -> dict[str, str]:
+        return {item.question_id: item.answer for item in self.answers}
 
 
 class RedactionItem(BaseModel):
