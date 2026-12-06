@@ -63,7 +63,7 @@ def build_assistant_prompt(
     name_step = f"Ask exactly: \"{SPELL_REFERENCE_NAME}\" {READ_BACK}"
     organization_step = f"Ask exactly: \"{SPELL_ORGANIZATION}\" {READ_BACK}"
     if resume:
-        consent += " You spoke with them before and the call was cut off. After they agree, say \"We were cut off earlier, so I only have a few questions left.\""
+        consent += f" You spoke with them before and the call was cut off. Your opening already said \"{RESUME_LINE}\"; do not say it again."
         if resume.skip_name:
             name_step = "Skip this step: they already spelled and confirmed their name."
         if resume.skip_organization:
@@ -121,6 +121,9 @@ NAME_ACCURACY = (
 )
 
 
+RESUME_LINE = "We got cut off earlier — I just have a few more questions."
+
+
 def first_message(config: ClientConfig, reference_name: str, candidate_name: str, *, resumed: bool = False) -> str:
     company = spoken_company_name()
     if config.disclose_ai_and_recording:
@@ -128,7 +131,8 @@ def first_message(config: ClientConfig, reference_name: str, candidate_name: str
     else:
         caller = f"I'm calling from {company}"
     calling = "calling back" if resumed else "calling"
-    return (
+    opening = (
         f"Hi, may I speak with {reference_name}? {caller} {calling} on behalf of {config.display_name} "
         f"about a reference for {candidate_name}."
     )
+    return f"{opening} {RESUME_LINE}" if resumed else opening

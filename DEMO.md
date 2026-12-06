@@ -98,8 +98,8 @@ Show Chris's card: **Last call: interrupted, 5 questions left** and the next ret
 
 | Agent asks | You say |
 |---|---|
-| "Hi, may I speak with Chris Hale? I'm … calling back …" | "Yes, it's Chris." |
-| Recorded, good time? "We were cut off earlier…" | "Sorry about that, go ahead." |
+| "Hi, may I speak with Chris Hale? I'm … calling back … We got cut off earlier — I just have a few more questions." | "Yes, it's Chris. Sorry about that." |
+| Recorded, good time? | "Go ahead." |
 | Their role (spelling is skipped) | "A care coordinator, same team as me." |
 | Did you supervise them? | "No, Dana Cole was our supervisor." |
 | Reliability, with an example | "Always on time. When our scheduler quit, Jordan rebuilt the on-call calendar over a weekend so nobody missed a shift." |

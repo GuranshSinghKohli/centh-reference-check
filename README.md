@@ -159,7 +159,7 @@ Each entry gives the problem, what I did, and why.
 
 **Interrupted-call resume.**
 - Problem: a reference who talks for two minutes and then goes quiet was being scored as "no answer", losing the answers and burning an attempt.
-- What I did: a call that ends on silence or the reference hanging up after they spoke is "interrupted". The partial transcript is kept, the call doesn't count toward the unreachable limit, and the next call says "calling back", skips any spelling already confirmed, and asks only the unanswered questions. The final score reads both calls together.
+- What I did: a call that ends on silence or the reference hanging up after they spoke is "interrupted". The partial transcript is kept, the call doesn't count toward the unreachable limit, and the next call opens with "We got cut off earlier — I just have a few more questions", skips any spelling already confirmed, and asks only the unanswered questions. A call that ends right after a full answer to the last question counts as completed. The final score reads both calls together.
 - Why: the reference's time is respected and nothing they said is lost.
 
 **Turn-taking tuning.**

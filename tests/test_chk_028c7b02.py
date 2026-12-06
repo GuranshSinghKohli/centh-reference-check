@@ -104,6 +104,43 @@ def test_hanging_up_after_every_question_was_answered_completes_the_reference(sa
     assert saturday[-1]["reference_name"] == "Dana Cole" and saturday[-1]["resume"] is None
 
 
+# ---- Resume call opening ----
+
+RESUME_LINE = "We got cut off earlier — I just have a few more questions."
+
+
+def test_a_resumed_call_opens_with_the_cut_off_line_and_skips_what_was_answered(monkeypatch):
+    from app.client_config import load_client
+    from app.voice.prompt import Resume
+    from app.voice.vapi import place_call
+
+    payloads = []
+    monkeypatch.setattr("app.voice.vapi.create_call", lambda payload: payloads.append(payload) or "vapi-2")
+    monkeypatch.setenv("VAPI_PHONE_NUMBER_ID", "phone-id")
+    monkeypatch.setenv("VAPI_WEBHOOK_SECRET", "secret")
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://example.invalid")
+    resume = Resume(skip_name=True, skip_organization=True, remaining=["recall_role", "rehire"])
+    place_call(config=load_client("sunrise_staffing"), candidate_name="Elena Park", reference_name="Dana Cole", attempt_id=2, resume=resume)
+    assistant = payloads[0]["assistant"]
+    opening = assistant["firstMessage"]
+    assert opening.startswith("Hi, may I speak with Dana Cole?")
+    assert opening.endswith(RESUME_LINE)
+    prompt = assistant["model"]["messages"][0]["content"]
+    assert "do not say it again" in prompt
+    assert "Could you please spell your first and last name?" not in prompt
+    assert "When did you work together?" not in prompt
+    assert "What was their role while you worked together?" in prompt
+
+
+def test_a_first_call_does_not_say_it_was_cut_off(monkeypatch):
+    from app.client_config import load_client
+    from app.voice.prompt import build_assistant_prompt, first_message
+
+    config = load_client("sunrise_staffing")
+    assert "cut off" not in first_message(config, "Dana Cole", "Elena Park")
+    assert "cut off" not in build_assistant_prompt(config, candidate_name="Elena Park", reference_name="Dana Cole")
+
+
 # ---- Replies from the shared test phone ----
 
 

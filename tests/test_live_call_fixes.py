@@ -226,7 +226,7 @@ def test_resumed_prompt_skips_spelling_and_answered_questions():
     resume = Resume(skip_name=True, skip_organization=True, remaining=["recall_role", "rehire"])
     config = load_client("sunrise_staffing")
     prompt = build_assistant_prompt(config, candidate_name="Elena Park", reference_name="Dana Cole", resume=resume)
-    assert "We were cut off earlier" in prompt
+    assert "We got cut off earlier" in prompt
     assert "Could you please spell your first and last name?" not in prompt
     assert "Could you spell the name of the organization" not in prompt
     assert "When did you work together?" not in prompt
