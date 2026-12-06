@@ -45,10 +45,22 @@ def _section(text: str, heading: str) -> str:
 
 @pytest.mark.parametrize(
     "heading",
-    ["Architecture", "Quick start", "Non-obvious decisions", "Data quirks", "Onboarding a new client", "Known gaps", "Lessons from live testing", "Testing"],
+    ["Architecture", "Quick start", "Non-obvious decisions", "Data quirks", "Onboarding a new client", "Known gaps", "Lessons from live testing", "Scenario matrix", "Testing"],
 )
 def test_readme_has_each_section(heading):
     assert f"## {heading}" in README
+
+
+def test_readme_scenario_matrix_matches_the_expectations_in_code():
+    from app.scenarios import SCENARIOS
+
+    section = _section(README, "Scenario matrix")
+    rows = {cells[0].strip("` "): cells for cells in (line.strip("|").split("|") for line in section.splitlines() if line.startswith("| `"))}
+    assert list(rows) == [scenario.name for scenario in SCENARIOS]
+    for scenario in SCENARIOS:
+        want = scenario.expected
+        assert rows[scenario.name][3].strip() == f"{want.source} / {want.signal} / {want.result.upper()}", scenario.name
+    assert "python scripts/autopilot.py --all" in section
 
 
 def test_readme_architecture_is_a_mermaid_diagram():

@@ -99,7 +99,7 @@ Each entry gives the problem, what I did, and why.
 
 **Two-axis confidence.**
 - Problem: "how much can we trust this reference" and "what did they say about the candidate" are different questions, and one score blurs them.
-- What I did: a per-reference source score (relationship +20, dates overlap +20, title matches +15, supervisor confirmed +15, work email matches the organization +15, two concrete examples +15; penalties −40 contact equals candidate, −40 identity mismatch, −30 reference ring, −20 can't recall), banded High, Medium or Low. Separately, a candidate signal: positive, mixed or concerning. The result is Review if any source is Low or any signal is concerning.
+- What I did: a per-reference source score (relationship +20, dates overlap +20, title matches +15, supervisor confirmed +15, work email matches the organization +15, two concrete examples +15; penalties −40 contact equals candidate, −40 identity mismatch, −30 reference ring, −20 can't recall), banded High, Medium or Low; an identity mismatch caps that reference at Low. Separately, a candidate signal: positive, mixed or concerning. The result is Review if any source is Low or any signal is concerning, and client rules can add more (a mixed signal, recalled dates that don't overlap the claim).
 - Why: a glowing review from an unverifiable source should not read as Clear.
 
 **Blind corroboration.**
@@ -193,6 +193,7 @@ Copy a file in `clients/` and edit it. The two shipped clients show the range:
 | Special question | Reliability and shift coverage | Patient-safety incidents |
 | ATS | Bullhorn-style, every event | VMS CLEARED / REVIEW, final results only |
 | Mixed signal (`mixed_signal`) | `clear`: hesitant or generic alone doesn't need review | `review` |
+| Date mismatch (`date_mismatch`) | `review` | `review` (`flag` keeps the flag but lets scores decide) |
 
 The Clients page compares them side by side, and "Import workbook" loads candidates for one client. A config with a missing or invalid field is rejected on load, naming the field.
 
@@ -220,31 +221,42 @@ Each entry gives what happened, then the fix.
 - **Reference reuse caught by ring detection.** Reusing the same test numbers and emails across live checks made later checks show a reference ring, which is exactly what the detector is for. Fix: none needed in the code. The demo script uses fresh numbers and emails, and a ring now sends the check to Review.
 - **Demo and test data leaking into the real ATS.** The live mock ATS inbox filled with entries from tests and the demo seeder. Fix: tests use a temporary store, the demo seeder and Playwright post to their own mock ATS on port 8011, and the inbox has a "Clear inbox" button and `POST /ats/clear`.
 
+## Scenario matrix
+
+Seven end-to-end scenarios pin down how the engine treats trust and sentiment. Each one, defined in `app/scenarios.py`, scripts how each reference persona behaves on the call (dates, role, email, supervisor, examples, rehire, a concern, generic answers, a different spelled identity, a volunteered protected detail) and the outcome the check must reach. All run for Elena Park (CAN-1001) at Sunrise Staffing.
+
+| Scenario | Dana Cole | Chris Hale | Expected source / signal / result | Also checked |
+|---|---|---|---|---|
+| `clear_both` | strong supervisor | strong supervisor | high / positive / CLEAR | no flags, no redactions |
+| `one_negative` | strong | verified supervisor; patient-safety concern; would not rehire | high / concerning / REVIEW | Chris's concern quoted; Dana's positives kept, not averaged away |
+| `low_source_positive` | glowing; vague dates, can't recall role, personal email | same | low / positive / REVIEW | trust and sentiment kept apart |
+| `mixed_hesitant` | strong | hesitant on rehire, generic answers | high / mixed / CLEAR | Sunrise's `mixed_signal: clear` rule, explained in the report |
+| `identity_mismatch` | strong | spells another name and organization | low / positive / REVIEW | `identity_mismatch` flag, −40, Chris capped at low |
+| `protected_info` | volunteers a medical-leave detail | strong | high / positive / CLEAR | "1 item redacted: medical", never in findings or narrative |
+| `date_mismatch` | dates don't overlap the claim | strong | high / positive / REVIEW | dates 0/20, `dates_mismatch` flag, Sunrise's `date_mismatch: review` rule, explained in the report |
+
+Run the whole matrix (simulated: its own `data/autopilot.db`, no SMS, calls or model calls):
+
+```bash
+source .venv/bin/activate
+python scripts/autopilot.py --all                  # every scenario
+python scripts/autopilot.py --scenario one_negative
+python scripts/autopilot.py --list                 # names and expected outcomes
+```
+
+Each run prints an expected-vs-actual table (source level, signal, result, flags, redactions, plus the extra checks) with PASS or FAIL, exits non-zero on any failure, and saves the check IDs to `data/autopilot_runs.json`. To open them on the dashboard, run the backend on `data/autopilot.db`; the script prints the command. Every scenario also runs in `pytest`, so the matrix is checked on every test run.
+
+`--live` places real calls answered by a Vapi persona assistant on a second Vapi number (`VAPI_PERSONA_PHONE_NUMBER_ID`, with `TEST_PHONE` set to it). It checks the setup, states the credit cost, and asks before starting.
+
 ## Testing
 
 ```bash
-pytest -q -rf                                 # backend: 412 tests, including every scenario below
-python scripts/autopilot.py --all             # the scenario matrix, expected vs actual (simulated)
+pytest -q -rf                                 # backend: 419 tests, including every scenario in the matrix
+python scripts/autopilot.py --all             # the scenario matrix, expected vs actual (see Scenario matrix)
 cd frontend
 npm test && npm run typecheck && npm run lint # Vitest + Testing Library: 47 tests
 npm run e2e                                   # Playwright smoke: 3 tests
 ```
-
-### Scenario matrix
-
-`app/scenarios.py` defines how each reference persona behaves (dates, role, email, supervisor, examples, rehire, a concern, generic answers, a different spelled identity, a volunteered protected detail) and what the check must come out as:
-
-| Scenario | Dana | Chris | Expected |
-|---|---|---|---|
-| `clear_both` | strong supervisor | strong supervisor | high / positive / CLEAR |
-| `one_negative` | strong | supervisor, patient-safety concern, would not rehire | high / concerning / REVIEW, Chris's concern quoted, Dana's positives kept |
-| `low_source_positive` | glowing, vague dates, no role, personal email | same | low / positive / REVIEW |
-| `mixed_hesitant` | strong | hesitant on rehire, generic | high / mixed / CLEAR under Sunrise's rule, explained in the report |
-| `identity_mismatch` | strong | spells another name and organization | medium / positive / REVIEW, `identity_mismatch`, −40 |
-| `protected_info` | volunteers medical leave | strong | high / positive / CLEAR, "1 item redacted: medical", never shown |
-| `date_mismatch` | dates don't overlap the claim | strong | dates 0/20, `dates_mismatch` flag and finding |
-
-`python scripts/autopilot.py --scenario NAME` (or `--all`) runs them in simulated mode in `data/autopilot.db`, prints an expected-vs-actual table with PASS/FAIL, and saves the check IDs to `data/autopilot_runs.json`. `--live` places real calls answered by a Vapi persona assistant on a second Vapi number (`VAPI_PERSONA_PHONE_NUMBER_ID`, with `TEST_PHONE` set to it); it states the credit cost and asks before starting.
 
 Tests never call Twilio, Vapi or OpenAI. External calls are mocked and the clock is frozen with `REFCHECK_NOW`. Every bug from live testing has a test built from the real transcript. `npm run e2e` runs its own backend (8010), dashboard (3010) and mock ATS (8011), so running servers on 8000, 8001 and 3000 are never touched.
 
