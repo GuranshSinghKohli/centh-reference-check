@@ -32,6 +32,15 @@ export function duration(seconds: number | null | undefined): string {
   return `${total}s`;
 }
 
+/** Largest unit only, for chart axes: "1d", "19h", "26m". */
+export function shortDuration(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  if (total >= 86400) return `${Math.round(total / 86400)}d`;
+  if (total >= 3600) return `${Math.round(total / 3600)}h`;
+  if (total >= 60) return `${Math.round(total / 60)}m`;
+  return `${total}s`;
+}
+
 /** Seconds into a call as m:ss, the way the transcript and evidence cite it. */
 export function clock(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
