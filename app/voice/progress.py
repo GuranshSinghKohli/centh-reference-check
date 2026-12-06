@@ -60,12 +60,17 @@ def answered_questions(transcript: list[dict], texts: dict[str, str]) -> list[st
 
 
 def interview_progress(transcript: list[dict], config: ClientConfig, *, reference_name: str, organization: str | None) -> dict:
+    return progress_across_calls([transcript], config, reference_name=reference_name, organization=organization)
+
+
+def progress_across_calls(calls: list[list[dict]], config: ClientConfig, *, reference_name: str, organization: str | None) -> dict:
+    """Answers are read call by call: a new call's greeting is not the agent moving on from a cut-off answer."""
     texts = question_texts(config)
-    answered = answered_questions(transcript, texts)
-    identity = verify_identity(transcript, reference_name=reference_name, organization=organization)
+    answered = {qid for call in calls for qid in answered_questions(call, texts)}
+    identity = verify_identity([line for call in calls for line in call], reference_name=reference_name, organization=organization)
     spelled = [field for field, item in identity.items() if item["spelled"] and item["status"] != "unconfirmed"]
     return {
-        "answered": answered,
+        "answered": [qid for qid in texts if qid in answered],
         "spelled": spelled,
         "remaining": [qid for qid in texts if qid not in answered],
     }

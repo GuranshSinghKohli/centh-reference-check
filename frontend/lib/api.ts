@@ -181,6 +181,7 @@ export interface ReferenceDetail {
   can_reply: boolean;
   can_interview: boolean;
   can_call: boolean;
+  can_call_again: boolean;
 }
 
 export interface Finding {
@@ -360,6 +361,7 @@ export const api = {
   importClient: (clientId: string) => post<ActionResult>(`/api/clients/${encodeURIComponent(clientId)}/import`),
   cancelCheck: (id: string) => post<ActionResult>(`/api/checks/${encodeURIComponent(id)}/cancel`),
   placeCall: (refId: string) => post<ActionResult>(`/api/references/${encodeURIComponent(refId)}/call`),
+  callAgain: (refId: string) => post<ActionResult>(`/api/references/${encodeURIComponent(refId)}/call-again`),
   candidateReply: (id: string, body: { body?: string; sample?: boolean }) => post<ActionResult>(`/api/checks/${encodeURIComponent(id)}/reply`, body),
   referenceReply: (refId: string, body: string) => post<ActionResult>(`/api/references/${encodeURIComponent(refId)}/reply`, { body }),
   interview: (refId: string, scenario: string) => post<ActionResult>(`/api/references/${encodeURIComponent(refId)}/interview`, { scenario }),

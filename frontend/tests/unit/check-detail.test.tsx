@@ -87,6 +87,27 @@ describe("check detail", () => {
     expect(screen.getByText("Live calls need live mode.")).toBeInTheDocument();
   });
 
+  it("offers Call again for an unreachable reference and posts it", async () => {
+    const user = userEvent.setup();
+    const detail = checkDetail({
+      check: { state: "needs_review", terminal: false, overall_recommendation: null },
+      references: [reference({ status: "unreachable", can_call_again: true, assessment: null })],
+    });
+    const { calls } = setup(detail, [
+      { method: "POST", path: "/api/references/ref-dana/call-again", body: { ok: true, message: "Calling Dana Cole again on TEST_PHONE (Vapi call v-3)", check_id: ID, vapi_call_id: "v-3" } },
+    ]);
+    expect(screen.queryByRole("button", { name: "Place live call now" })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Call again" }));
+    expect(await screen.findByText("Calling Dana Cole again on TEST_PHONE (Vapi call v-3)")).toBeInTheDocument();
+    expect(calls.filter((call) => call.method === "POST").map((call) => call.path)).toEqual(["/api/references/ref-dana/call-again"]);
+  });
+
+  it("hides Call again when the API does not allow it", async () => {
+    setup(checkDetail({ check: { state: "scheduled", terminal: false }, references: [reference({ status: "scheduled", assessment: null })] }));
+    await screen.findByRole("article", { name: "Dana Cole" });
+    expect(screen.queryByRole("button", { name: "Call again" })).not.toBeInTheDocument();
+  });
+
   it("cancels only after the confirm dialog", async () => {
     const user = userEvent.setup();
     const { calls } = setup(checkDetail({ check: { state: "scheduled", terminal: false, overall_recommendation: null } }), [

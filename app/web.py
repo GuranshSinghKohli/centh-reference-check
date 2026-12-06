@@ -26,6 +26,8 @@ from app.samples import sample_reply
 from app.scheduling import within_window, zone
 from app.states import TERMINAL
 from app.workflow import (
+    call_again,
+    call_again_notice,
     cancel_check,
     contact_matches,
     effective_zone,
@@ -327,6 +329,20 @@ def live_call(ref_id: str):
             notice = f"Vapi call failed: {attempt.ended_reason}"
         else:
             notice = f"Calling TEST_PHONE now (Vapi call {attempt.vapi_call_id})"
+    return _redirect(check_id, notice)
+
+
+@router.post("/references/{ref_id}/call-again")
+def call_reference_again(ref_id: str):
+    with get_session() as session:
+        ref = session.get(Reference, ref_id)
+        if ref is None:
+            raise HTTPException(404, "No reference with that id")
+        name, check_id = ref.name, ref.check_id
+        try:
+            notice = call_again_notice(name, call_again(session, ref_id))
+        except ValueError as exc:
+            notice = str(exc)
     return _redirect(check_id, notice)
 
 

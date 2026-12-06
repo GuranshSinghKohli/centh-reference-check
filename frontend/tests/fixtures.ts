@@ -90,6 +90,7 @@ function reference(overrides: Partial<ReferenceDetail>): ReferenceDetail {
     can_reply: false,
     can_interview: false,
     can_call: false,
+    can_call_again: false,
     ...overrides,
   };
 }

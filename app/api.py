@@ -23,9 +23,12 @@ from app.states import TERMINAL
 from app.web import PIPELINE, SCENARIOS, _call_summary, _checks
 from app.workflow import (
     DATES_MISMATCH_CLAIM,
+    RECALLABLE,
     TITLE_MISMATCH_CLAIM,
     DuplicateActiveCheck,
     IneligibleCandidate,
+    call_again,
+    call_again_notice,
     cancel_check,
     contact_matches,
     effective_zone,
@@ -227,6 +230,7 @@ class ReferenceDetail(BaseModel):
     can_reply: bool
     can_interview: bool
     can_call: bool
+    can_call_again: bool
 
 
 class Finding(BaseModel):
@@ -625,6 +629,7 @@ def check_detail(check_id: str) -> CheckDetail:
                     can_reply=not terminal and ref.status in {"contacted", "scheduled"},
                     can_interview=ref.status in {"scheduled", "calling"} and check.state in {"scheduled", "interviewing"},
                     can_call=live and not terminal and ref.status in {"scheduled", "contacted", "collected"},
+                    can_call_again=not terminal and ref.status in RECALLABLE,
                 )
             )
 
@@ -827,6 +832,20 @@ def live_call(ref_id: str) -> ActionResult:
         if attempt.status == "failed":
             raise HTTPException(502, f"Vapi call failed: {attempt.ended_reason}")
         return ActionResult(message=f"Calling TEST_PHONE now (Vapi call {attempt.vapi_call_id})", check_id=check_id, vapi_call_id=attempt.vapi_call_id)
+
+
+@router.post("/references/{ref_id}/call-again", response_model=ActionResult)
+def call_reference_again(ref_id: str) -> ActionResult:
+    with get_session() as session:
+        ref = session.get(Reference, ref_id)
+        if ref is None:
+            raise _not_found("reference")
+        name, check_id = ref.name, ref.check_id
+        try:
+            attempt = call_again(session, ref_id)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return ActionResult(message=call_again_notice(name, attempt), check_id=check_id, vapi_call_id=attempt.vapi_call_id if attempt else None)
 
 
 @router.post("/checks/{check_id}/reply", response_model=ActionResult)

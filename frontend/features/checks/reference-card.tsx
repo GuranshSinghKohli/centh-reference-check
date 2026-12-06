@@ -1,7 +1,7 @@
 "use client";
 
 import { motion, useReducedMotion } from "framer-motion";
-import { Check, ChevronRight, Link2, Minus, Phone, TriangleAlert, X } from "lucide-react";
+import { Check, ChevronRight, Link2, Minus, Phone, RotateCcw, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -108,6 +108,7 @@ export function ReferenceCard({ reference: ref, terminal, windowOpen }: { refere
             <p className="text-sm text-muted-foreground">Not called yet.</p>
           )}
           <CallAction reference={ref} terminal={terminal} windowOpen={windowOpen} live={meta.data?.mode === "live"} testPhone={meta.data?.test_phone} />
+          <CallAgain reference={ref} />
         </div>
         <div className="bg-card p-5">
           <h4 className="mb-3 text-xs font-medium text-muted-foreground">Score breakdown</h4>
@@ -156,6 +157,21 @@ function SpelledValue({ field, listed }: { field: IdentityField; listed: string 
       )}
       {field.status === "mismatch" && <span className="basis-full text-xs text-muted-foreground">Candidate listed {listed || "nothing"}</span>}
     </span>
+  );
+}
+
+function CallAgain({ reference: ref }: { reference: ReferenceDetail }) {
+  const again = useAction((refId: string) => api.callAgain(refId));
+  if (!ref.can_call_again) return null;
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-2">
+      <Button variant="outline" size="sm" onClick={() => again.mutate(ref.ref_id)} disabled={again.isPending}>
+        <RotateCcw aria-hidden /> {again.isPending ? "Calling…" : "Call again"}
+      </Button>
+      <span className="text-xs text-muted-foreground">
+        Operator override: one more call{ref.status === "interrupted" ? ", resuming where it stopped" : ""}. Retry limits stay the same.
+      </span>
+    </div>
   );
 }
 

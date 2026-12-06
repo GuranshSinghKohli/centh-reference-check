@@ -212,6 +212,14 @@ def test_an_answer_counts_only_when_the_agent_moved_on():
     assert "recall_role" in progress["remaining"]
 
 
+def test_answers_are_read_per_call_so_a_new_greeting_does_not_finish_a_cut_off_answer():
+    from app.voice.progress import progress_across_calls
+
+    calls = [_lines(CUT_OFF), _lines(CUT_OFF)]
+    progress = progress_across_calls(calls, load_client("sunrise_staffing"), reference_name="Dana Cole", organization="Mercy General")
+    assert progress["answered"] == ["recall_dates"]
+
+
 def test_resumed_prompt_skips_spelling_and_answered_questions():
     from app.voice.prompt import Resume
 
@@ -309,3 +317,83 @@ def test_both_dashboards_show_an_interrupted_call_and_the_next_retry(saturday, m
     dana_json = {ref["name"]: ref for ref in body["references"]}["Dana Cole"]
     assert dana_json["last_call"]["outcome"] == "interrupted, 5 questions left"
     assert dana_json["transcript"][-1]["text"] == "June 20 20"
+
+
+# ---- 4. Operator "Call again" ----
+
+
+def _unreachable(session, monkeypatch, ref):
+    monkeypatch.setenv("MESSAGING_MODE", "live")
+    for call in (1, 2):
+        start_call(session, ref.ref_id, force=True)
+        handle_vapi_event(session, _report(f"vapi-{call}", "customer-did-not-answer"))
+    assert session.get(Reference, ref.ref_id).status == "unreachable"
+
+
+def test_call_again_rings_an_unreachable_reference_as_an_operator_override(saturday, monkeypatch):  # noqa: F811
+    from app.workflow import call_again
+
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        _unreachable(session, monkeypatch, dana)
+        assert session.get(Check, dana.check_id).state == "needs_review"
+        attempt = call_again(session, dana.ref_id)
+        assert attempt is not None and attempt.window_override == "operator"
+        assert session.get(Reference, dana.ref_id).status == "calling"
+        assert _events(session, dana.check_id, "operator_call_again")[-1] == {"ref_id": dana.ref_id, "previous_status": "unreachable"}
+        handle_vapi_event(session, _report("vapi-3", "customer-did-not-answer"))
+        assert session.get(Reference, dana.ref_id).status == "unreachable"
+        assert len(_events(session, dana.check_id, "call_retry_scheduled")) == 1
+    assert len(saturday) == 3
+
+
+def test_call_again_works_for_an_interrupted_reference(saturday, monkeypatch):  # noqa: F811
+    from app.workflow import MAX_INTERRUPTIONS, call_again
+
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        for call in range(1, MAX_INTERRUPTIONS + 2):
+            start_call(session, dana.ref_id, force=True)
+            handle_vapi_event(session, _report(f"vapi-{call}", "silence-timed-out", CUT_OFF))
+        assert call_again(session, dana.ref_id) is not None
+    assert saturday[-1]["resume"].remaining[0] == "recall_role"
+
+
+def test_call_again_is_refused_for_other_statuses(saturday, monkeypatch):  # noqa: F811
+    from app.workflow import call_again
+
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        with pytest.raises(ValueError, match="only unreachable or interrupted"):
+            call_again(session, dana.ref_id)
+
+
+def test_call_again_api_and_flags(saturday, monkeypatch):  # noqa: F811
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        check_id, ref_id = dana.check_id, dana.ref_id
+        _unreachable(session, monkeypatch, dana)
+    client = TestClient(app)
+    refs = {ref["name"]: ref for ref in client.get(f"/api/checks/{check_id}").json()["references"]}
+    assert refs["Dana Cole"]["can_call_again"] is True
+    assert refs["Chris Hale"]["can_call_again"] is False
+    response = client.post(f"/api/references/{ref_id}/call-again")
+    assert response.status_code == 200, response.text
+    assert response.json()["message"].startswith("Calling Dana Cole again")
+    assert client.post(f"/api/references/{refs['Chris Hale']['ref_id']}/call-again").status_code == 409
+
+
+def test_desk_shows_call_again_for_an_unreachable_reference(saturday, monkeypatch):  # noqa: F811
+    from tests.test_live_run_fixes import _reference_card
+
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        check_id, ref_id = dana.check_id, dana.ref_id
+        _unreachable(session, monkeypatch, dana)
+    client = TestClient(app)
+    card = _reference_card(client.get(f"/checks/{check_id}").text, "Dana Cole")
+    assert f'action="/references/{ref_id}/call-again"' in card and "Call again" in card
+    assert "call-again" not in _reference_card(client.get(f"/checks/{check_id}").text, "Chris Hale")
+    response = client.post(f"/references/{ref_id}/call-again", follow_redirects=False)
+    assert response.status_code == 303 and "Calling%20Dana%20Cole%20again" in response.headers["location"]

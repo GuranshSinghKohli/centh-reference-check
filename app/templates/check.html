@@ -152,6 +152,12 @@
               <span class="ml-2 text-xs text-mute">Rings {{ test_phone() }} through Vapi{% if not window_open %}, outside the call window; no-answer retries will ring outside it too{% endif %}</span>
             </form>
           {% endif %}
+          {% if not terminal and ref.status in ["unreachable", "interrupted"] %}
+            <form method="post" action="/references/{{ ref.ref_id }}/call-again" class="mt-2">
+              <button class="border border-ink px-3 py-1.5 text-sm" type="submit">Call again</button>
+              <span class="ml-2 text-xs text-mute">Operator override: one more call{% if ref.status == "interrupted" %}, resuming where it stopped{% endif %}; retry limits stay the same</span>
+            </form>
+          {% endif %}
         </article>
       {% else %}
         <p class="text-sm text-mute">No references yet. The candidate still has to send them.</p>

@@ -41,7 +41,7 @@ from app.states import TERMINAL, open_check, record_event, transition
 from app.voice.simulate import build as build_simulation
 from app.voice.prompt import spoken_company_name
 from app.voice.spelling import verify_identity
-from app.voice.progress import interview_progress
+from app.voice.progress import progress_across_calls
 from app.voice.prompt import Resume
 from app.voice.vapi import VapiError, parse_end_of_call, place_call, wrong_person
 
@@ -372,6 +372,39 @@ def start_call(session: Session, ref_id: str, *, force: bool = False, simulate: 
     return attempt
 
 
+RECALLABLE = {"unreachable", "interrupted"}
+
+
+def call_again(session: Session, ref_id: str) -> CallAttempt | None:
+    """An operator override for a reference the automatic retries gave up on. The limits stay as they are,
+    so a failed operator call ends the reference again instead of starting a new round of retries."""
+    ref = _require_ref(session, ref_id)
+    check = _require_check(session, ref.check_id)
+    if ref.status not in RECALLABLE:
+        raise ValueError(f"Call again is for only unreachable or interrupted references; {ref.name} is {ref.status.replace('_', ' ')}")
+    if check.state in TERMINAL:
+        raise ValueError(f"The check is {check.state}")
+    record_event(session, check.check_id, "operator_call_again", {"ref_id": ref.ref_id, "previous_status": ref.status})
+    ref.status = "scheduled"
+    ref.scheduled_at = now()
+    ref.window_override = "operator"
+    session.add(ref)
+    if os.getenv("MESSAGING_MODE") == "live":
+        return start_call(session, ref.ref_id, force=True)
+    if check.state == "needs_review":
+        transition(session, check, "scheduled", "operator_call_again")
+    session.commit()
+    return None
+
+
+def call_again_notice(name: str, attempt: CallAttempt | None) -> str:
+    if attempt is None:
+        return f"Calling {name} again: scheduled now; record the interview to finish it"
+    if attempt.status == "failed":
+        return f"Calling {name} again failed: {attempt.ended_reason}"
+    return f"Calling {name} again on TEST_PHONE (Vapi call {attempt.vapi_call_id})"
+
+
 def record_simulated_outcome(session: Session, ref_id: str, scenario: str) -> None:
     ref = _require_ref(session, ref_id)
     check = _require_check(session, ref.check_id)
@@ -407,10 +440,11 @@ def handle_vapi_event(session: Session, payload: dict) -> None:
     attempt.vapi_ended_reason = parsed["vapi_ended_reason"]
     if parsed["outcome"] != "voicemail" and wrong_person(parsed["transcript"], ref.name):
         parsed["outcome"] = "wrong_person"
-    transcript = _joined([*_partial_transcripts(session, ref.ref_id), parsed["transcript"]])
+    calls = [*_partial_transcripts(session, ref.ref_id), parsed["transcript"]]
+    transcript = _joined(calls)
     progress = None
     if parsed["outcome"] == "interrupted":
-        progress = interview_progress(transcript, config, reference_name=ref.name, organization=ref.organization)
+        progress = progress_across_calls(calls, config, reference_name=ref.name, organization=ref.organization)
         if not progress["remaining"]:
             parsed["outcome"] = "completed"
     if parsed["outcome"] != "completed":
@@ -461,10 +495,10 @@ def _joined(transcripts: list[list[dict]]) -> list[dict]:
 
 
 def _resume_plan(session: Session, ref: Reference, config: ClientConfig) -> Resume | None:
-    partial = _joined(_partial_transcripts(session, ref.ref_id))
-    if not partial:
+    calls = _partial_transcripts(session, ref.ref_id)
+    if not calls:
         return None
-    progress = interview_progress(partial, config, reference_name=ref.name, organization=ref.organization)
+    progress = progress_across_calls(calls, config, reference_name=ref.name, organization=ref.organization)
     return Resume(
         skip_name="reference_name" in progress["spelled"],
         skip_organization="organization" in progress["spelled"],
