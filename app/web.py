@@ -91,11 +91,14 @@ def _call_summary(ref: Reference, attempts: list[CallAttempt], tz_name: str | No
         outcome = "in progress"
     elif last.status == "failed":
         outcome = (last.ended_reason or "failed").split(":")[0].replace("_", " ")
+    elif last.status == "interrupted":
+        left = len(((last.structured_answers or {}).get("progress") or {}).get("remaining") or [])
+        outcome = f"interrupted, {left} question{'s' if left != 1 else ''} left"
     elif last.ended_reason in UNSCORED:
         outcome = f"completed, not scored ({last.ended_reason.replace('_', ' ')})"
     else:
         outcome = "completed"
-    retry = ref.scheduled_at if ref.status == "scheduled" and last.status == "failed" else None
+    retry = ref.scheduled_at if ref.status == "scheduled" and last.status in {"failed", "interrupted"} else None
     spoken = next((row for row in sorted(attempts, key=lambda row: row.id or 0, reverse=True) if (row.structured_answers or {}).get("identity")), None)
     heard = next((row for row in sorted(attempts, key=lambda row: row.id or 0, reverse=True) if row.transcript), None)
     return {

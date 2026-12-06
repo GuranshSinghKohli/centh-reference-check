@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass, field
 
 from app.client_config import ClientConfig
 
@@ -17,6 +18,16 @@ RECALL_QUESTIONS = [
     "What was their role while you worked together?",
     "Did you supervise them, or did someone else?",
 ]
+RECALL_IDS = ["recall_dates", "recall_role", "recall_supervisor"]
+
+
+@dataclass
+class Resume:
+    """What an interrupted call already covered; the next call asks only the rest."""
+
+    skip_name: bool = False
+    skip_organization: bool = False
+    remaining: list[str] = field(default_factory=list)
 
 
 def build_assistant_prompt(
@@ -24,6 +35,7 @@ def build_assistant_prompt(
     *,
     candidate_name: str,
     reference_name: str,
+    resume: Resume | None = None,
 ) -> str:
     company = spoken_company_name()
     if config.disclose_ai_and_recording:
@@ -41,20 +53,28 @@ def build_assistant_prompt(
         " If they say you have the wrong person or the wrong number, or that no one by that name is there, say "
         "\"Sorry to bother you. Have a good day.\" and end the call. Do not ask anything else."
     )
-    questions = "\n".join(
-        f"{index}. {text}" for index, text in enumerate(RECALL_QUESTIONS, start=1)
-    )
+    recall = [(qid, text) for qid, text in zip(RECALL_IDS, RECALL_QUESTIONS) if resume is None or qid in resume.remaining]
+    asked = [question for question in config.questions if resume is None or question.id in resume.remaining]
+    questions = "\n".join(f"{index}. {text}" for index, (_, text) in enumerate(recall, start=1)) or "None left; they were answered on the earlier call."
     client_questions = "\n".join(
         f"{index}. {question.text} Follow up: {question.follow_up_hint}".rstrip()
-        for index, question in enumerate(config.questions, start=len(RECALL_QUESTIONS) + 1)
-    )
+        for index, question in enumerate(asked, start=len(recall) + 1)
+    ) or "None left; they were answered on the earlier call."
+    name_step = f"Ask exactly: \"{SPELL_REFERENCE_NAME}\" {READ_BACK}"
+    organization_step = f"Ask exactly: \"{SPELL_ORGANIZATION}\" {READ_BACK}"
+    if resume:
+        consent += " You spoke with them before and the call was cut off. After they agree, say \"We were cut off earlier, so I only have a few questions left.\""
+        if resume.skip_name:
+            name_step = "Skip this step: they already spelled and confirmed their name."
+        if resume.skip_organization:
+            organization_step = "Skip this step: they already spelled and confirmed the organization."
     return (
         f"You work for {company} and are placing a reference call to {reference_name} about {candidate_name} "
         f"for {config.display_name}. Always say the company name exactly as {company}.\n"
         "Follow these steps in this exact order. Do not skip, merge, or reorder them.\n"
         f"Step 1, consent. {consent} If they say it is not a good time, ask when to call back and end politely.\n"
-        f"Step 2, their name. Ask exactly: \"{SPELL_REFERENCE_NAME}\" {READ_BACK}\n"
-        f"Step 3, the organization. Ask exactly: \"{SPELL_ORGANIZATION}\" {READ_BACK}\n"
+        f"Step 2, their name. {name_step}\n"
+        f"Step 3, the organization. {organization_step}\n"
         "If they decline to spell in step 2 or step 3, say \"That's fine\" and go on to the next step. Do not ask again.\n"
         f"Step 4, recall questions, in order:\n{questions}\n"
         f"Step 5, then ask:\n{client_questions}\n"
@@ -101,13 +121,14 @@ NAME_ACCURACY = (
 )
 
 
-def first_message(config: ClientConfig, reference_name: str, candidate_name: str) -> str:
+def first_message(config: ClientConfig, reference_name: str, candidate_name: str, *, resumed: bool = False) -> str:
     company = spoken_company_name()
     if config.disclose_ai_and_recording:
         caller = f"I'm an AI assistant from {company}"
     else:
         caller = f"I'm calling from {company}"
+    calling = "calling back" if resumed else "calling"
     return (
-        f"Hi, may I speak with {reference_name}? {caller} calling on behalf of {config.display_name} "
+        f"Hi, may I speak with {reference_name}? {caller} {calling} on behalf of {config.display_name} "
         f"about a reference for {candidate_name}."
     )

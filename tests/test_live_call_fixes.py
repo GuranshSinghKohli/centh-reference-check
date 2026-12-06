@@ -148,3 +148,164 @@ def test_prompt_moves_on_after_a_complete_answer_and_waits_only_mid_sentence():
     assert "never stay silent after a complete answer" in prompt
     assert "Only when an answer stops mid-sentence" in prompt
     assert "trails off" not in prompt
+
+
+# ---- 3. Interrupted calls resume ----
+
+# Attempt 11 of CHK-DAAF64AD: spelling done, dates answered, then silence after the role question.
+CUT_OFF = [
+    ("bot", OPENING),
+    ("user", "Yep."),
+    ("bot", "Thank you. Could you please spell your first and last name?"),
+    ("user", "It's D a n a. C o l e."),
+    ("bot", "So that's D A N A pause C O L E. Correct?"),
+    ("user", "Yeah."),
+    ("bot", "Thank you. Could you spell the name of the organization where you work together?"),
+    ("user", "It's Mercy General, m e r c y. Space g e n e r a"),
+    ("bot", "So that's m e r c y pause g e n e r a. Correct? When did you work together?"),
+    ("user", "Yes."),
+    ("bot", "A month and year for the start and the end is enough."),
+    ("user", "It's June 20 24 to September 20 25."),
+    ("bot", "What was their role while you worked together?"),
+    ("user", "June 20 20"),
+]
+
+
+def _lines(messages):
+    return [{"t_seconds": float(i * 3), "speaker": "agent" if role == "bot" else "reference", "text": text} for i, (role, text) in enumerate(messages)]
+
+
+@pytest.mark.parametrize("reason", ["silence-timed-out", "customer-ended-call"])
+def test_a_call_that_stops_after_the_reference_spoke_is_interrupted(reason):
+    from app.voice.vapi import call_outcome
+
+    assert call_outcome(reason, _lines(CUT_OFF)) == "interrupted"
+
+
+def test_silence_before_anyone_answers_is_still_no_answer():
+    from app.voice.vapi import call_outcome
+
+    assert call_outcome("silence-timed-out", _lines([("bot", OPENING)])) == "no_answer"
+
+
+def test_hanging_up_after_the_agent_says_goodbye_is_completed():
+    from app.voice.vapi import call_outcome
+
+    transcript = _lines([("bot", OPENING), ("user", "Yes, speaking."), ("bot", "Thank you for your time. Goodbye.")])
+    assert call_outcome("customer-ended-call", transcript) == "completed"
+
+
+def test_progress_lists_answered_questions_and_confirmed_spellings():
+    from app.voice.progress import interview_progress
+
+    progress = interview_progress(_lines(CUT_OFF), load_client("sunrise_staffing"), reference_name="Dana Cole", organization="Mercy General")
+    assert progress["answered"] == ["recall_dates"]
+    assert progress["spelled"] == ["reference_name", "organization"]
+    assert progress["remaining"] == ["recall_role", "recall_supervisor", "reliability", "rehire", "working_style"]
+
+
+def test_an_answer_counts_only_when_the_agent_moved_on():
+    from app.voice.progress import interview_progress
+
+    stalled = CUT_OFF[:-2] + [("bot", "What was their role while you worked together?"), ("user", "Just a moment."), ("bot", "Take your time.")]
+    progress = interview_progress(_lines(stalled), load_client("sunrise_staffing"), reference_name="Dana Cole", organization="Mercy General")
+    assert "recall_role" in progress["remaining"]
+
+
+def test_resumed_prompt_skips_spelling_and_answered_questions():
+    from app.voice.prompt import Resume
+
+    resume = Resume(skip_name=True, skip_organization=True, remaining=["recall_role", "rehire"])
+    config = load_client("sunrise_staffing")
+    prompt = build_assistant_prompt(config, candidate_name="Elena Park", reference_name="Dana Cole", resume=resume)
+    assert "We were cut off earlier" in prompt
+    assert "Could you please spell your first and last name?" not in prompt
+    assert "Could you spell the name of the organization" not in prompt
+    assert "When did you work together?" not in prompt
+    assert "What was their role while you worked together?" in prompt
+    assert "Would you work with them again" in prompt
+    assert "How reliable were they" not in prompt
+    assert "calling back" in first_message(config, "Dana Cole", "Elena Park", resumed=True)
+
+
+def test_interrupted_call_keeps_the_transcript_retries_and_does_not_use_up_attempts(saturday, monkeypatch):  # noqa: F811
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        for call in range(1, 4):
+            start_call(session, dana.ref_id, force=True)
+            handle_vapi_event(session, _report(f"vapi-{call}", "silence-timed-out", CUT_OFF))
+            ref = session.get(Reference, dana.ref_id)
+            assert ref.status == "scheduled", f"call {call}"
+            assert ref.call_attempts == 0
+        attempt = session.get(CallAttempt, 1)
+        assert attempt.status == "interrupted" and attempt.ended_reason == "interrupted"
+        assert attempt.transcript[-1]["text"] == "June 20 20"
+        assert _events(session, dana.check_id, "call_not_completed")[0]["outcome"] == "interrupted"
+        assert _events(session, dana.check_id, "call_retry_scheduled")[0]["reason"] == "interrupted"
+
+
+def test_an_endlessly_interrupted_reference_goes_to_a_person(saturday, monkeypatch):  # noqa: F811
+    from app.workflow import MAX_INTERRUPTIONS
+
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        for call in range(1, MAX_INTERRUPTIONS + 2):
+            start_call(session, dana.ref_id, force=True)
+            handle_vapi_event(session, _report(f"vapi-{call}", "silence-timed-out", CUT_OFF))
+        assert session.get(Reference, dana.ref_id).status == "interrupted"
+
+
+def test_the_next_call_resumes_with_only_unanswered_questions(saturday, monkeypatch):  # noqa: F811
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        start_call(session, dana.ref_id, force=True)
+        handle_vapi_event(session, _report("vapi-1", "silence-timed-out", CUT_OFF))
+        start_call(session, dana.ref_id, force=True)
+    first, second = saturday[-2:]
+    assert first["resume"] is None
+    assert second["resume"].skip_name and second["resume"].skip_organization
+    assert second["resume"].remaining == ["recall_role", "recall_supervisor", "reliability", "rehire", "working_style"]
+
+
+def test_the_finished_interview_is_scored_on_both_calls(saturday, monkeypatch):  # noqa: F811
+    from app import llm
+
+    seen = []
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr("app.workflow.detect_redactions", lambda transcript, allow_llm=True: [])
+    monkeypatch.setattr(llm, "extract_interview_llm", lambda transcript, ids: seen.append(transcript) or llm.InterviewExtract(relationship_confirmed=True))
+    rest = [("bot", "We were cut off earlier. What was their role while you worked together?"), ("user", "She was a staff RN."), ("bot", "Thank you for your time. Goodbye.")]
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        start_call(session, dana.ref_id, force=True)
+        handle_vapi_event(session, _report("vapi-1", "silence-timed-out", CUT_OFF))
+        start_call(session, dana.ref_id, force=True)
+        handle_vapi_event(session, _report("vapi-2", "assistant-ended-call", rest))
+        texts = [line["text"] for line in seen[0]]
+        assert texts[: len(CUT_OFF)] == [text for _, text in CUT_OFF]
+        assert texts[-1] == "Thank you for your time. Goodbye."
+        times = [line["t_seconds"] for line in seen[0]]
+        assert times == sorted(times)
+        assert session.get(Reference, dana.ref_id).status == "completed"
+
+
+def test_both_dashboards_show_an_interrupted_call_and_the_next_retry(saturday, monkeypatch):  # noqa: F811
+    from tests.test_live_run_fixes import _reference_card
+
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        check_id = dana.check_id
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        start_call(session, dana.ref_id, force=True)
+        handle_vapi_event(session, _report("vapi-1", "silence-timed-out", CUT_OFF))
+    card = _reference_card(TestClient(app).get(f"/checks/{check_id}").text, "Dana Cole")
+    assert "Last call: interrupted, 5 questions left" in card
+    assert "silence-timed-out" in card and "Next retry" in card
+    body = TestClient(app).get(f"/api/checks/{check_id}").json()
+    dana_json = {ref["name"]: ref for ref in body["references"]}["Dana Cole"]
+    assert dana_json["last_call"]["outcome"] == "interrupted, 5 questions left"
+    assert dana_json["transcript"][-1]["text"] == "June 20 20"

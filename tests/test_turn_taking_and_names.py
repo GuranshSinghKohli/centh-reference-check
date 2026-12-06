@@ -292,7 +292,7 @@ def test_live_call_ignores_the_transcribers_guess_and_the_models_names(monkeypat
             {"role": "bot", "message": "When did you work together?", "secondsFromStart": 9},
             {"role": "user", "message": "From 2024 at Mercy Journal.", "secondsFromStart": 11},
         ]
-        handle_vapi_event(session, {"message": {"type": "end-of-call-report", "endedReason": "customer-ended-call", "call": {"id": "vapi-1"}, "artifact": {"messages": messages}}})
+        handle_vapi_event(session, {"message": {"type": "end-of-call-report", "endedReason": "assistant-ended-call", "call": {"id": "vapi-1"}, "artifact": {"messages": messages}}})
         identity = _identity(session, dana.ref_id)
         assert identity["reference_name"]["value"] == "Dana Cole"
         assert identity["reference_name"]["status"] == "unconfirmed"

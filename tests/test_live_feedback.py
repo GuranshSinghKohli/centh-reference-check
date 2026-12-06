@@ -36,7 +36,7 @@ def live_call(monkeypatch):
         monkeypatch.setenv("MESSAGING_MODE", "live")
         start_call(session, ref.ref_id, force=True)
         payload = [{"role": role, "message": text, "secondsFromStart": float(i * 3)} for i, (role, text) in enumerate(messages)]
-        handle_vapi_event(session, {"message": {"type": "end-of-call-report", "endedReason": "customer-ended-call", "call": {"id": "vapi-1"}, "artifact": {"messages": payload}}})
+        handle_vapi_event(session, {"message": {"type": "end-of-call-report", "endedReason": "assistant-ended-call", "call": {"id": "vapi-1"}, "artifact": {"messages": payload}}})
         monkeypatch.setenv("MESSAGING_MODE", "simulated")
 
     return run

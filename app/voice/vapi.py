@@ -11,7 +11,7 @@ from app.channels.sms import test_phone
 from app.client_config import ClientConfig
 from app.models import validate_transcript
 from app.urls import vapi_webhook_url
-from app.voice.prompt import build_assistant_prompt, first_message
+from app.voice.prompt import Resume, build_assistant_prompt, first_message
 
 VAPI_CALL_URL = "https://api.vapi.ai/call"
 
@@ -23,6 +23,9 @@ NO_ANSWER_REASONS = {
     "vonage-failed-to-connect-call",
     "silence-timed-out",
 }
+# Endings that cut off a reference who had started talking; the call resumes instead of counting as no answer.
+INTERRUPT_REASONS = {"silence-timed-out", "customer-ended-call"}
+CLOSING = re.compile(r"\b(goodbye|good bye|bye now|thank you for your time|that is everything|that's everything|have a (good|great|nice) (day|evening|night))\b", re.I)
 
 
 class VapiError(Exception):
@@ -106,10 +109,11 @@ def place_call(
     reference_name: str,
     attempt_id: int,
     organization: str | None = None,
+    resume: Resume | None = None,
 ) -> str:
     payload = build_call_payload(
-        system_prompt=build_assistant_prompt(config, candidate_name=candidate_name, reference_name=reference_name),
-        opening=first_message(config, reference_name, candidate_name),
+        system_prompt=build_assistant_prompt(config, candidate_name=candidate_name, reference_name=reference_name, resume=resume),
+        opening=first_message(config, reference_name, candidate_name, resumed=resume is not None),
         metadata={"attempt_id": attempt_id},
         # The organization helps the transcriber only; the agent's prompt never sees it.
         transcriber_hints=[candidate_name, reference_name, organization or "", config.display_name],
@@ -141,13 +145,17 @@ def wrong_person(transcript: list[dict], reference_name: str) -> bool:
 
 
 def call_outcome(ended_reason: str, transcript: list[dict]) -> str:
-    """completed, voicemail, or no_answer. A call where the reference never spoke is not an interview."""
+    """completed, interrupted, voicemail, or no_answer. A call where the reference never spoke is not an interview."""
     reason = (ended_reason or "").lower()
     if "voicemail" in reason:
         return "voicemail"
+    heard = [line["text"] for line in transcript if line["speaker"] == "reference"]
+    human = heard and not all(VOICEMAIL_GREETING.search(text) for text in heard)
+    if reason in INTERRUPT_REASONS and human:
+        closed = any(CLOSING.search(line["text"]) for line in transcript if line["speaker"] == "agent")
+        return "completed" if closed else "interrupted"
     if reason in NO_ANSWER_REASONS or "failed-to-connect" in reason:
         return "no_answer"
-    heard = [line["text"] for line in transcript if line["speaker"] == "reference"]
     if not heard:
         return "no_answer"
     if all(VOICEMAIL_GREETING.search(text) for text in heard):

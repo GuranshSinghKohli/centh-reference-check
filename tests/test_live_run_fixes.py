@@ -245,6 +245,7 @@ def test_a_human_who_mentions_voicemail_is_still_an_interview():
         {"t_seconds": 0.0, "speaker": "agent", "text": "Is now still a good time?"},
         {"t_seconds": 3.0, "speaker": "reference", "text": "Yes, sorry, I almost let it go to voicemail."},
         {"t_seconds": 6.0, "speaker": "reference", "text": "I supervised her on nights for two years."},
+        {"t_seconds": 9.0, "speaker": "agent", "text": "Thank you for your time. Goodbye."},
     ]
     assert call_outcome("customer-ended-call", transcript) == "completed"
 

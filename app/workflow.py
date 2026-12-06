@@ -41,6 +41,8 @@ from app.states import TERMINAL, open_check, record_event, transition
 from app.voice.simulate import build as build_simulation
 from app.voice.prompt import spoken_company_name
 from app.voice.spelling import verify_identity
+from app.voice.progress import interview_progress
+from app.voice.prompt import Resume
 from app.voice.vapi import VapiError, parse_end_of_call, place_call, wrong_person
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -49,6 +51,8 @@ CHECK_CODE = re.compile(r"check:(CHK-[0-9A-F]+)", re.I)
 REF_CODE = re.compile(r"ref:([A-Za-z0-9]+)", re.I)
 DECLINE = re.compile(r"\b(stop|decline|don't call|do not call|remove me|wrong number)\b", re.I)
 ACTIVE = {"contacted", "scheduled", "calling", "completed"}
+# Automatic call-backs after interruptions; beyond this an operator decides.
+MAX_INTERRUPTIONS = 3
 # Findings the engine adds itself when the reference's recall disagrees with the candidate's claim.
 DATES_MISMATCH_CLAIM = "Recalled dates do not overlap the dates the candidate claimed."
 TITLE_MISMATCH_CLAIM = "Recalled role does not match the title the candidate claimed."
@@ -354,6 +358,7 @@ def start_call(session: Session, ref_id: str, *, force: bool = False, simulate: 
                 reference_name=ref.name,
                 attempt_id=attempt.id or 0,
                 organization=ref.organization,
+                resume=_resume_plan(session, ref, config),
             )
         except Exception as exc:
             detail = f"{type(exc).__name__}: {exc}" if not isinstance(exc, VapiError) else str(exc)
@@ -402,6 +407,12 @@ def handle_vapi_event(session: Session, payload: dict) -> None:
     attempt.vapi_ended_reason = parsed["vapi_ended_reason"]
     if parsed["outcome"] != "voicemail" and wrong_person(parsed["transcript"], ref.name):
         parsed["outcome"] = "wrong_person"
+    transcript = _joined([*_partial_transcripts(session, ref.ref_id), parsed["transcript"]])
+    progress = None
+    if parsed["outcome"] == "interrupted":
+        progress = interview_progress(transcript, config, reference_name=ref.name, organization=ref.organization)
+        if not progress["remaining"]:
+            parsed["outcome"] = "completed"
     if parsed["outcome"] != "completed":
         record_event(
             session,
@@ -412,25 +423,53 @@ def handle_vapi_event(session: Session, payload: dict) -> None:
         attempt.transcript = scrub_transcript(parsed["transcript"], detect_redactions(parsed["transcript"], allow_llm=False))
         if parsed["outcome"] == "wrong_person":
             _wrong_person(session, check, ref, config, candidate, attempt)
+        elif parsed["outcome"] == "interrupted":
+            _interrupted_call(session, check, ref, config, candidate, attempt, progress)
         else:
             _fail_call(session, check, ref, config, candidate, attempt, reason=parsed["outcome"])
         session.commit()
         return
     if not os.getenv("OPENAI_API_KEY"):
-        _review_unscored_call(session, check, config, attempt, parsed["transcript"], "missing_openai_key")
+        _review_unscored_call(session, check, config, attempt, transcript, "missing_openai_key")
         session.commit()
         return
     from app.llm import LLMError, extract_interview_llm
 
     try:
-        extract = extract_interview_llm(parsed["transcript"], [question.id for question in config.questions])
+        extract = extract_interview_llm(transcript, [question.id for question in config.questions])
     except LLMError as exc:
         record_event(session, check.check_id, "llm_fallback", {"task": "interview_extraction", "error": str(exc), "attempt_id": attempt.id})
-        _review_unscored_call(session, check, config, attempt, parsed["transcript"], "llm_unavailable")
+        _review_unscored_call(session, check, config, attempt, transcript, "llm_unavailable")
         session.commit()
         return
-    _finalize(session, check, ref, config, candidate, attempt, extract, parsed["transcript"], "completed")
+    _finalize(session, check, ref, config, candidate, attempt, extract, transcript, "completed")
     session.commit()
+
+
+def _partial_transcripts(session: Session, ref_id: str) -> list[list[dict]]:
+    rows = session.exec(select(CallAttempt).where(CallAttempt.ref_id == ref_id, CallAttempt.status == "interrupted").order_by(CallAttempt.id)).all()
+    return [row.transcript or [] for row in rows]
+
+
+def _joined(transcripts: list[list[dict]]) -> list[dict]:
+    """One transcript across calls; each later call starts a second after the previous one ended."""
+    joined: list[dict] = []
+    for transcript in transcripts:
+        shift = joined[-1]["t_seconds"] + 1.0 if joined else 0.0
+        joined.extend({**line, "t_seconds": line["t_seconds"] + shift} for line in transcript)
+    return joined
+
+
+def _resume_plan(session: Session, ref: Reference, config: ClientConfig) -> Resume | None:
+    partial = _joined(_partial_transcripts(session, ref.ref_id))
+    if not partial:
+        return None
+    progress = interview_progress(partial, config, reference_name=ref.name, organization=ref.organization)
+    return Resume(
+        skip_name="reference_name" in progress["spelled"],
+        skip_organization="organization" in progress["spelled"],
+        remaining=progress["remaining"],
+    )
 
 
 def _review_unscored_call(session: Session, check: Check, config: ClientConfig, attempt: CallAttempt, transcript: list[dict], reason: str) -> None:
@@ -1259,23 +1298,45 @@ def _fail_call(session: Session, check: Check, ref: Reference, config: ClientCon
     attempt.ended_at = now()
     session.add(attempt)
     if ref.call_attempts < config.max_call_attempts:
-        ref.status = "scheduled"
-        tz_name = effective_zone(candidate, ref)
-        when = now() + retry_delay(config)
-        if not attempt.window_override and not within_window(when, tz_name, config.call_window):
-            when = next_window_open(when, tz_name, config.call_window)
-        ref.scheduled_at = when
-        session.add(ref)
-        record_event(
-            session,
-            check.check_id,
-            "call_retry_scheduled",
-            {"ref_id": ref.ref_id, "attempt_id": attempt.id, "at": when.isoformat(), "reason": reason, "window_override": attempt.window_override},
-        )
-        if check.state == "interviewing":
-            transition(session, check, "scheduled", "retry_call")
+        _schedule_retry(session, check, ref, config, candidate, attempt, reason)
         return
     ref.status = "unreachable"
+    ref.window_override = None
+    session.add(ref)
+    _ensure_coverage(session, check, config, candidate)
+
+
+def _schedule_retry(session: Session, check: Check, ref: Reference, config: ClientConfig, candidate: Candidate, attempt: CallAttempt, reason: str) -> None:
+    ref.status = "scheduled"
+    tz_name = effective_zone(candidate, ref)
+    when = now() + retry_delay(config)
+    if not attempt.window_override and not within_window(when, tz_name, config.call_window):
+        when = next_window_open(when, tz_name, config.call_window)
+    ref.scheduled_at = when
+    session.add(ref)
+    record_event(
+        session,
+        check.check_id,
+        "call_retry_scheduled",
+        {"ref_id": ref.ref_id, "attempt_id": attempt.id, "at": when.isoformat(), "reason": reason, "window_override": attempt.window_override},
+    )
+    if check.state == "interviewing":
+        transition(session, check, "scheduled", "retry_call")
+
+
+def _interrupted_call(session: Session, check: Check, ref: Reference, config: ClientConfig, candidate: Candidate, attempt: CallAttempt, progress: dict) -> None:
+    """The reference picked up and talked, so this is not an unanswered call: keep what they said and call back."""
+    attempt.status = "interrupted"
+    attempt.ended_reason = "interrupted"
+    attempt.ended_at = now()
+    attempt.structured_answers = {"progress": progress}
+    session.add(attempt)
+    ref.call_attempts = max(0, ref.call_attempts - 1)
+    interruptions = len(_partial_transcripts(session, ref.ref_id))
+    if interruptions <= MAX_INTERRUPTIONS:
+        _schedule_retry(session, check, ref, config, candidate, attempt, "interrupted")
+        return
+    ref.status = "interrupted"
     ref.window_override = None
     session.add(ref)
     _ensure_coverage(session, check, config, candidate)
