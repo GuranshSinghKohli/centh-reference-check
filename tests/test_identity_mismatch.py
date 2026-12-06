@@ -157,3 +157,47 @@ def test_api_carries_the_mismatch_for_the_dashboard():
     assert "the reference's name was not confirmed by spelling" not in verify
     scenarios = TestClient(app).get("/api/meta").json()["scenarios"]
     assert {"value": "identity", "label": "Strong answers, but name and organization do not match"} in scenarios
+
+
+# ---- Regression: the spellings heard on CHK-DAAF64AD ----
+
+
+def _heard(pairs):
+    return [{"t_seconds": float(i * 3), "speaker": speaker, "text": text} for i, (speaker, text) in enumerate(pairs)]
+
+
+def test_chk_daaf64ad_dana_number_spelled_another_name_but_the_organization_with_a_dropped_letter():
+    from app.voice.spelling import verify_identity
+
+    transcript = _heard([
+        ("agent", "Thank you. Could you please spell your first and last name?"),
+        ("reference", "It's c h r I s. H a n"),
+        ("agent", "So that's c h r I s h a n. Correct?"),
+        ("reference", "e n e."),
+        ("agent", "So that's c h r I s pause h a n e n e. Correct?"),
+        ("reference", "Yeah."),
+        ("agent", "Thank you. Could you spell the name of the organization where you work together?"),
+        ("reference", "It's Mercy General, m e r c y. Space g e n e r a"),
+        ("agent", "So that's m e r c y pause g e n e r a. Correct? When did you work together?"),
+        ("reference", "Yes."),
+    ])
+    identity = verify_identity(transcript, reference_name="Dana Cole", organization="Mercy General")
+    assert identity["reference_name"]["status"] == "mismatch"
+    assert identity["organization"]["status"] == "confirmed"
+    assert identity["organization"]["value"] == "Mercy General"
+
+
+def test_chk_daaf64ad_chris_number_spelled_a_transposed_organization_that_still_matches():
+    from app.voice.spelling import verify_identity
+
+    transcript = _heard([
+        ("agent", "Could you spell the name of the organization where you work together?"),
+        ("reference", "It's m e r e y g e n e r e e"),
+        ("agent", "So that's m e r e y g e n e r e e. Correct?"),
+        ("reference", "No. I'll repeat myself. It's m e r c y space g e n r a l."),
+        ("agent", "So that's m e r c y space g e n r a l. Correct?"),
+        ("reference", "Correct."),
+    ])
+    identity = verify_identity(transcript, reference_name="Chris Hale", organization="Mercy General")
+    assert identity["organization"]["status"] == "confirmed"
+    assert identity["organization"]["source"] == "spelled_close_to_records"
