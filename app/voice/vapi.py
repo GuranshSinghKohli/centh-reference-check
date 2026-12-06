@@ -152,9 +152,9 @@ def _seconds(name: str, default: float) -> float:
 
 def start_speaking_plan() -> dict:
     """Patient turn-taking: references pause mid-answer, and cutting them off loses the example we need."""
-    no_punctuation = _seconds("VAPI_NO_PUNCTUATION_WAIT_SECONDS", 3.0)
+    no_punctuation = _seconds("VAPI_NO_PUNCTUATION_WAIT_SECONDS", 1.8)
     plan = {
-        "waitSeconds": _seconds("VAPI_WAIT_SECONDS", 2.0),
+        "waitSeconds": _seconds("VAPI_WAIT_SECONDS", 0.8),
         "transcriptionEndpointingPlan": {
             "onPunctuationSeconds": 0.5,
             "onNoPunctuationSeconds": no_punctuation,
@@ -165,7 +165,7 @@ def start_speaking_plan() -> dict:
     }
     smart = (os.getenv("VAPI_SMART_ENDPOINTING") or "livekit").strip().lower()
     if smart == "livekit":
-        plan["smartEndpointingPlan"] = {"provider": "livekit", "waitFunction": os.getenv("VAPI_LIVEKIT_WAIT_FUNCTION") or "200 + 8000 * x"}
+        plan["smartEndpointingPlan"] = {"provider": "livekit", "waitFunction": os.getenv("VAPI_LIVEKIT_WAIT_FUNCTION") or "200 + 4000 * x"}
     elif smart == "vapi":
         plan["smartEndpointingPlan"] = {"provider": "vapi"}
     return plan

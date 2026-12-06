@@ -27,14 +27,24 @@ def _prompt():
 
 
 def test_payload_waits_before_speaking_with_defaults(monkeypatch):
-    for key in ("VAPI_WAIT_SECONDS", "VAPI_NO_PUNCTUATION_WAIT_SECONDS", "VAPI_SMART_ENDPOINTING"):
+    for key in ("VAPI_WAIT_SECONDS", "VAPI_NO_PUNCTUATION_WAIT_SECONDS", "VAPI_SMART_ENDPOINTING", "VAPI_LIVEKIT_WAIT_FUNCTION"):
         monkeypatch.delenv(key, raising=False)
     plan = _payload(monkeypatch)["startSpeakingPlan"]
-    assert plan["waitSeconds"] == 2.0
-    assert plan["transcriptionEndpointingPlan"]["onNoPunctuationSeconds"] == 3.0
-    assert plan["smartEndpointingPlan"]["provider"] == "livekit"
+    assert plan["waitSeconds"] == 0.8
+    assert plan["transcriptionEndpointingPlan"]["onNoPunctuationSeconds"] == 1.8
+    assert plan["smartEndpointingPlan"] == {"provider": "livekit", "waitFunction": "200 + 4000 * x"}
     rule = plan["customEndpointingRules"][0]
-    assert rule["type"] == "customer" and rule["timeoutSeconds"] == 3.0
+    assert rule["type"] == "customer" and rule["timeoutSeconds"] == 1.8
+
+
+def test_env_example_documents_the_code_defaults():
+    from pathlib import Path
+
+    lines = (Path(__file__).resolve().parent.parent / ".env.example").read_text().splitlines()
+    example = dict(line.split("=", 1) for line in lines if line and not line.startswith("#") and "=" in line)
+    assert example["VAPI_WAIT_SECONDS"] == "0.8"
+    assert example["VAPI_NO_PUNCTUATION_WAIT_SECONDS"] == "1.8"
+    assert example["VAPI_LIVEKIT_WAIT_FUNCTION"] == "200 + 4000 * x"
 
 
 def test_payload_turn_taking_comes_from_env(monkeypatch):
@@ -47,8 +57,8 @@ def test_payload_turn_taking_comes_from_env(monkeypatch):
 
 def test_bad_turn_taking_values_fall_back_to_defaults(monkeypatch):
     plan = _payload(monkeypatch, VAPI_WAIT_SECONDS="soon", VAPI_NO_PUNCTUATION_WAIT_SECONDS="-1")["startSpeakingPlan"]
-    assert plan["waitSeconds"] == 2.0
-    assert plan["transcriptionEndpointingPlan"]["onNoPunctuationSeconds"] == 3.0
+    assert plan["waitSeconds"] == 0.8
+    assert plan["transcriptionEndpointingPlan"]["onNoPunctuationSeconds"] == 1.8
 
 
 def test_unpunctuated_speech_rule_matches_only_unfinished_answers():
