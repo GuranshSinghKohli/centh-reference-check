@@ -295,7 +295,9 @@ def test_live_call_ignores_the_transcribers_guess_and_the_models_names(monkeypat
         handle_vapi_event(session, {"message": {"type": "end-of-call-report", "endedReason": "assistant-ended-call", "call": {"id": "vapi-1"}, "artifact": {"messages": messages}}})
         identity = _identity(session, dana.ref_id)
         assert identity["reference_name"]["value"] == "Dana Cole"
-        assert identity["reference_name"]["status"] == "unconfirmed"
+        # "Donna Coal" sounds like the listing, so it confirms the listed spelling without showing the guess.
+        assert identity["reference_name"]["status"] == "confirmed"
+        assert identity["reference_name"]["source"] == "spoken_matches_records"
         assert identity["organization"]["value"] == "Mercy General"
         assert "Donna" not in str(identity) and "Journal" not in str(identity)
 

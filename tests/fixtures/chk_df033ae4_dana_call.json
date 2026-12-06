@@ -1,0 +1,147 @@
+[
+ {
+  "t_seconds": 1.464,
+  "speaker": "agent",
+  "text": "Hi. May I speak with Dana Cole? I'm an AI assistant from calling on behalf of Sunrise Staffing about a reference for Elena Park."
+ },
+ {
+  "t_seconds": 9.9400009765625,
+  "speaker": "reference",
+  "text": "Yes. This is Dana Cole speaking."
+ },
+ {
+  "t_seconds": 15.054,
+  "speaker": "agent",
+  "text": "Thank you. This call is recorded. Is now a good time?"
+ },
+ {
+  "t_seconds": 20.11,
+  "speaker": "reference",
+  "text": "Yeah. Now it's fine."
+ },
+ {
+  "t_seconds": 24.244,
+  "speaker": "agent",
+  "text": "Could you please spell your first and last name?"
+ },
+ {
+  "t_seconds": 27.98,
+  "speaker": "reference",
+  "text": "My first name is Dana. Which is a n a. The last name is Kolts. C o l e."
+ },
+ {
+  "t_seconds": 39.2140029296875,
+  "speaker": "agent",
+  "text": "So that's d a n a. Correct? And for the last name, that's k o l t s. Correct?"
+ },
+ {
+  "t_seconds": 45.47,
+  "speaker": "reference",
+  "text": "No. For the last name, it is c o l e."
+ },
+ {
+  "t_seconds": 51.1440029296875,
+  "speaker": "agent",
+  "text": "Thank you for the correction. So that's c o l e. Correct?"
+ },
+ {
+  "t_seconds": 55.0,
+  "speaker": "reference",
+  "text": "Yes."
+ },
+ {
+  "t_seconds": 57.864,
+  "speaker": "agent",
+  "text": "Could you spell the name of the organization where you work together?"
+ },
+ {
+  "t_seconds": 61.66000390625,
+  "speaker": "reference",
+  "text": "It's Mercy General, m e r c y g e n e r a"
+ },
+ {
+  "t_seconds": 74.974,
+  "speaker": "agent",
+  "text": "So that's m e r c y. Correct? And g e n e r a. Correct?"
+ },
+ {
+  "t_seconds": 81.1899951171875,
+  "speaker": "reference",
+  "text": "Yeah."
+ },
+ {
+  "t_seconds": 84.45400390625,
+  "speaker": "agent",
+  "text": "When did you work together? Please provide a month and year for both the start and end."
+ },
+ {
+  "t_seconds": 90.9500048828125,
+  "speaker": "reference",
+  "text": "From February 20 24 to normal 20 25, almost 2 years."
+ },
+ {
+  "t_seconds": 98.134,
+  "speaker": "agent",
+  "text": "Thank you. What was Elena Park's role while you worked together?"
+ },
+ {
+  "t_seconds": 105.25,
+  "speaker": "reference",
+  "text": "She was a staff registered nurse on the medical surgical unit."
+ },
+ {
+  "t_seconds": 113.5539951171875,
+  "speaker": "agent",
+  "text": "Did you supervise Elena Park, did someone else?"
+ },
+ {
+  "t_seconds": 118.56,
+  "speaker": "reference",
+  "text": "I was looking to go, I think."
+ },
+ {
+  "t_seconds": 125.044,
+  "speaker": "agent",
+  "text": "Thank you for your response. How reliable was Elena Park with attendance, callouts, and showing up ready for a shift? Could you provide an example from a specific shift or week?"
+ },
+ {
+  "t_seconds": 135.22,
+  "speaker": "reference",
+  "text": "Within that, it's she always arrived early for her dog, and she covered an open shift for 2 nights in a row when her colleague was away."
+ },
+ {
+  "t_seconds": 146.72401000976564,
+  "speaker": "agent",
+  "text": "Thank you. Would you work with Elena Park again or rehire her into the same kind of role?"
+ },
+ {
+  "t_seconds": 152.98,
+  "speaker": "reference",
+  "text": "Actually, I will find another game tomorrow."
+ },
+ {
+  "t_seconds": 159.414,
+  "speaker": "agent",
+  "text": "You hesitate, what gives you pause about working with her again?"
+ },
+ {
+  "t_seconds": 163.48998999023436,
+  "speaker": "reference",
+  "text": "No. I don't hesitate working with her. I think she's absolutely good."
+ },
+ {
+  "t_seconds": 173.114,
+  "speaker": "agent",
+  "text": "Thank you for clarifying that. What should a hiring manager know about working with Elena Park day to day? You provide a concrete situation involving other staff or a supervisor?"
+ },
+ {
+  "t_seconds": 184.04998999023437,
+  "speaker": "reference",
+  "text": "And she she is very thorough. She wants got a medication, although that had the wrong dose for a patient with kidney problems. Planted to the doctor, and it was corrected before it was given. At first, she was quite empty, model, and it does share her concerns. I encourage her to speak up, and within a few months, she was leading all round of discussions."
+ },
+ {
+  "t_seconds": 210.264,
+  "speaker": "agent",
+  "text": "Thank you very much for your insights and time, Dana Cole. I appreciate your help with this reference. Have a good day. Goodbye."
+ }
+]

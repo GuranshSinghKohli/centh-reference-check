@@ -1,0 +1,101 @@
+"""Live check CHK-DF033AE4: both references were real, yet Chris was flagged as an identity mismatch,
+neither got credit for concrete examples, and Chris's dates were read as not recalled."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from app.voice.spelling import close_letters, spoken_match, verify_identity
+
+FIXTURES = Path(__file__).parent / "fixtures"
+DANA_CALL = json.loads((FIXTURES / "chk_df033ae4_dana_call.json").read_text())
+CHRIS_CALL = json.loads((FIXTURES / "chk_df033ae4_chris_call.json").read_text())
+
+
+# ---- 1. Identity: say first, spell only when it does not match, compare with a letter-confusion table ----
+
+
+@pytest.mark.parametrize("transcript, name", [(DANA_CALL, "Dana Cole"), (CHRIS_CALL, "Chris Hale")])
+def test_both_live_references_are_confirmed(transcript, name):
+    identity = verify_identity(transcript, reference_name=name, organization="Mercy General")
+    assert identity["reference_name"]["status"] == "confirmed", identity
+    assert identity["organization"]["status"] == "confirmed", identity
+    assert identity["reference_name"]["value"] == name
+    assert identity["organization"]["value"] == "Mercy General"
+
+
+def test_dana_is_confirmed_by_the_name_she_said():
+    identity = verify_identity(DANA_CALL, reference_name="Dana Cole", organization="Mercy General")
+    assert identity["reference_name"]["source"] == "spoken_matches_records"
+    assert identity["organization"]["source"] == "spoken_matches_records"
+
+
+def test_chris_is_confirmed_by_his_spelling_through_the_confusion_table():
+    identity = verify_identity(CHRIS_CALL, reference_name="Chris Hale", organization="Mercy General")
+    assert identity["reference_name"]["source"] == "spelled_close_to_records"
+    assert identity["organization"]["source"] == "spelled_close_to_records"
+
+
+@pytest.mark.parametrize(
+    "spelled, record, close",
+    [
+        ("B-H-R-I-S H-A-L-E", "Chris Hale", True),  # B/C
+        ("C-H-R-I-F H-A-L-E", "Chris Hale", True),  # F/S
+        ("N-E-R-C-Y G-E-N-E-R-A-L", "Mercy General", True),  # M/N
+        ("D-A-N-A C-O-L-E", "Dana Cole", True),
+        ("J-O-R-D-A-N P-R-I-C-E", "Chris Hale", False),
+        ("D-A-N-A E-O-N-E", "Chris Hale", False),
+        ("S-A-I-N-T L-U-K-E-S", "Mercy General", False),
+    ],
+)
+def test_letter_confusion_table(spelled, record, close):
+    assert close_letters(spelled, record) is close
+
+
+@pytest.mark.parametrize(
+    "said, record, result",
+    [
+        ("Yes. This is Dana Cole speaking.", "Dana Cole", "match"),
+        ("It's Kris Hail.", "Chris Hale", "match"),
+        ("Dana Kolts.", "Dana Cole", "match"),
+        ("It's Mercy General.", "Mercy General", "match"),
+        ("Jordan Price.", "Chris Hale", "differ"),
+        ("Speaking.", "Chris Hale", None),
+    ],
+)
+def test_spoken_names_match_phonetically(said, record, result):
+    assert spoken_match(said, record) == result
+
+
+def test_the_spelling_parser_reads_c_for_cat_once_and_corrects_the_word_read_back():
+    from app.voice.spelling import _answer, ASK_REFERENCE_NAME
+
+    name, confirmed, candidates = _answer(CHRIS_CALL, ASK_REFERENCE_NAME, "Chris Hale")
+    assert name == "Chrif Hale"
+    assert "Chris Hale" in candidates  # the read-back he agreed to
+
+
+def test_a_different_person_who_says_and_spells_another_name_is_still_a_mismatch():
+    transcript = [
+        {"t_seconds": 0.0, "speaker": "agent", "text": "Could you please tell me your full name?"},
+        {"t_seconds": 2.0, "speaker": "reference", "text": "Jordan Price."},
+        {"t_seconds": 4.0, "speaker": "agent", "text": "Could you please spell your first and last name?"},
+        {"t_seconds": 6.0, "speaker": "reference", "text": "J O R D A N, P R I C E."},
+        {"t_seconds": 8.0, "speaker": "agent", "text": "So that's J-O-R-D-A-N P-R-I-C-E, correct?"},
+        {"t_seconds": 10.0, "speaker": "reference", "text": "Yes."},
+    ]
+    item = verify_identity(transcript, reference_name="Chris Hale", organization=None)["reference_name"]
+    assert item["status"] == "mismatch" and item["value"] == "Jordan Price"
+
+
+def test_a_name_that_matches_when_said_needs_no_spelling():
+    transcript = [
+        {"t_seconds": 0.0, "speaker": "agent", "text": "Could you please tell me your full name?"},
+        {"t_seconds": 2.0, "speaker": "reference", "text": "Chris Hale."},
+        {"t_seconds": 4.0, "speaker": "agent", "text": "Thank you. What is the name of the organization where you worked together?"},
+        {"t_seconds": 6.0, "speaker": "reference", "text": "Mercy General."},
+    ]
+    identity = verify_identity(transcript, reference_name="Chris Hale", organization="Mercy General")
+    assert [item["status"] for item in identity.values()] == ["confirmed", "confirmed"]
+    assert [item["source"] for item in identity.values()] == ["spoken_matches_records", "spoken_matches_records"]

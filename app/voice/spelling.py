@@ -6,6 +6,10 @@ import re
 
 ASK_REFERENCE_NAME = re.compile(r"spell your (first and last |full )?name", re.I)
 ASK_ORGANIZATION = re.compile(r"spell the name of the (organization|organisation|hospital|facility|company)", re.I)
+ASK_SAY_NAME = re.compile(r"\b(tell me|say|what is|what's|may i have) your (full )?name", re.I)
+ASK_SAY_ORGANIZATION = re.compile(r"\b(what is|what's) the name of the (organization|organisation|hospital|facility|company)", re.I)
+GREETING = re.compile(r"may i speak with", re.I)
+IDENTITY_ASKS = (ASK_REFERENCE_NAME, ASK_ORGANIZATION, ASK_SAY_NAME, ASK_SAY_ORGANIZATION)
 AFFIRM = re.compile(r"\b(yes|yeah|yep|yup|sure|correct|right|exactly|perfect|uh-huh|mm-hmm|that's it|you got it)\b", re.I)
 DENY = re.compile(r"^\W*(no|nope|not quite|actually)\b", re.I)
 
@@ -64,6 +68,9 @@ def _words_from_letters(text: str) -> list[str]:
         elif token in {"double", "triple"} and i + 1 < len(tokens) and len(tokens[i + 1]) == 1:
             current += tokens[i + 1] * (2 if token == "double" else 3)
             i += 1
+        elif len(token) == 1 and i + 2 < len(tokens) and tokens[i + 1] == token and tokens[i + 2] in {"for", "like", "as"}:
+            # "c, c for cat" says the letter c once, then explains it.
+            pass
         elif len(token) == 1 or token in LETTER_WORDS and (token not in AMBIGUOUS or is_letter(i - 1) or is_letter(i + 1)):
             current += LETTER_WORDS.get(token, token)
             # "D as in David", "D for David", "D like David"
@@ -113,14 +120,28 @@ def _spelled_form(name: str) -> str:
     return " ".join("-".join(letter.upper() for letter in word if letter.isalpha()) for word in name.split())
 
 
-def _answer(transcript: list[dict], ask: re.Pattern, record: str | None) -> tuple[str | None, bool]:
-    """Letters from the reference's reply to the ask, with any correction after the read-back."""
+def _replace_closest(name: str, words: list[str]) -> str:
+    """A partial correction ("No, it's C H R I S") replaces the word it sounds closest to, not always the last one."""
+    parts = name.split()
+    for word in words:
+        if len(word.replace("-", "")) < 3:
+            continue
+        index = min(range(len(parts)), key=lambda i: _edit_distance(_confused(word), _confused(parts[i])))
+        parts[index] = word
+    return " ".join(_title(part) for part in parts)
+
+
+def _answer(transcript: list[dict], ask: re.Pattern, record: str | None) -> tuple[str | None, bool, list[str]]:
+    """Letters from the reference's reply to the ask, with any correction after the read-back.
+
+    Also returns every spelling the reference agreed to, including an agent read-back they said yes to.
+    """
     start = next((i for i, line in enumerate(transcript) if line["speaker"] == "agent" and ask.search(line["text"])), None)
     if start is None:
-        return None, False
+        return None, False, []
     turns: list[tuple[str, str]] = []
     for line in transcript[start + 1 :]:
-        if line["speaker"] == "agent" and (ASK_REFERENCE_NAME.search(line["text"]) or ASK_ORGANIZATION.search(line["text"])):
+        if line["speaker"] == "agent" and any(pattern.search(line["text"]) for pattern in IDENTITY_ASKS):
             break
         if turns and turns[-1][0] == line["speaker"]:
             turns[-1] = (line["speaker"], turns[-1][1] + " " + line["text"])
@@ -128,12 +149,17 @@ def _answer(transcript: list[dict], ask: re.Pattern, record: str | None) -> tupl
             turns.append((line["speaker"], line["text"]))
     name = None
     confirmed = False
+    agreed: list[str] = []
     # Turns alternate: reference spells, agent reads back, reference confirms or corrects.
-    for index, (speaker, text) in enumerate(turns[:10]):
+    for index, (speaker, text) in enumerate(turns[:12]):
         if speaker != "reference":
             continue
         after_read_back = name is not None and index > 0 and turns[index - 1][0] == "agent"
         agrees = after_read_back and bool(AFFIRM.search(text)) and not DENY.search(text)
+        if agrees:
+            read_back = _words_from_letters(turns[index - 1][1])
+            if read_back:
+                agreed.append(letters_to_name(" ".join(read_back), record) if len(read_back) >= len(name.split()) else _replace_closest(name, read_back))
         words = _words_from_letters(text)
         if not words:
             # "It's Mercy General" before the letters, or "No, I'll repeat it": the spelling is still to come.
@@ -143,14 +169,14 @@ def _answer(transcript: list[dict], ask: re.Pattern, record: str | None) -> tupl
             break
         spelled = letters_to_name(text, record)
         if after_read_back and len(words) < len(name.split()) and len(_letters(spelled)) < len(_letters(name)):
-            # "No, the last name is C O L E" replaces the last word only.
-            kept = " ".join(name.split()[: len(name.split()) - len(words)])
-            spelled = letters_to_name(f"{_spelled_form(kept)} {text}", record)
+            spelled = _replace_closest(name, words)
         if agrees and _letters(spelled) == _letters(name):
             confirmed = True
             break
         name, confirmed = spelled, False
-    return name, confirmed
+    if confirmed and name:
+        agreed.append(name)
+    return name, confirmed, agreed
 
 
 def _edit_distance(a: str, b: str) -> int:
@@ -174,12 +200,97 @@ def close_to_records(spelled: str, record: str) -> bool:
     return _edit_distance(a, b) <= max(1, len(b) // 5)
 
 
-def _identity_item(transcript: list[dict], ask: re.Pattern, record: str | None) -> dict:
-    name, confirmed = _answer(transcript, ask, record)
+# Letters a phone line and a transcriber confuse: B/C/D/E/G/P/T/V/Z, M/N, F/S, I/Y, A/J/K.
+CONFUSABLE = {letter: group[0] for group in ("BCDEGPTVZ", "MN", "FS", "IY", "AJK") for letter in group}
+
+
+def _confused(value: str) -> str:
+    return "".join(CONFUSABLE.get(letter, letter) for letter in _letters(value).upper())
+
+
+def close_letters(spelled: str, record: str) -> bool:
+    """Equal once confusable letters are folded together, allowing one more slip per five letters."""
+    a, b = _confused(spelled), _confused(record)
+    if not a or not b:
+        return False
+    return a == b or _edit_distance(a, b) <= max(1, len(b) // 5)
+
+
+def _clearly_differs(spelled: str, record: str) -> bool:
+    return _edit_distance(_confused(spelled), _confused(record)) > len(_letters(record)) // 3
+
+
+STOP_WORDS = {
+    "yes", "yeah", "yep", "this", "is", "it's", "its", "i", "i'm", "im", "am", "speaking", "my", "name", "names", "first",
+    "last", "full", "the", "a", "an", "sure", "of", "and", "that", "that's", "it", "called", "at", "we", "worked", "work",
+    "together", "hi", "hello", "which", "so", "um", "uh", "well", "oh", "correct", "right", "here", "me", "you", "there",
+    "no", "not", "for", "okay", "ok", "she", "he", "they", "was", "were", "space", "spell", "spelled", "by", "with",
+}
+
+
+def _spoken_words(text: str) -> list[str]:
+    return [word for word in re.findall(r"[a-z][a-z']+", text.lower()) if word not in STOP_WORDS and word not in LETTER_WORDS]
+
+
+def _sounds_alike(said: str, listed: str) -> bool:
+    from metaphone import doublemetaphone
+
+    if said == listed or _edit_distance(said, listed) <= max(1, len(listed) // 4):
+        return True
+    heard = {code for code in doublemetaphone(said) if code}
+    wanted = {code for code in doublemetaphone(listed) if code}
+    if heard & wanted:
+        return True
+    # "Kolts" for "Cole": one code extends the other.
+    return any(len(short) >= 2 and long.startswith(short) for a in heard for b in wanted for short, long in ((a, b), (b, a)))
+
+
+def spoken_match(text: str, record: str) -> str | None:
+    """match when every word of the listing is heard (phonetically or with a small slip); differ when other words are said."""
+    words = _spoken_words(text)
+    if not words:
+        return None
+    listed = [_letters(part) for part in record.split() if _letters(part)]
+    return "match" if all(any(_sounds_alike(word, part) for word in words) for part in listed) else "differ"
+
+
+def _replies(transcript: list[dict], pattern: re.Pattern, *, first_only: bool = False) -> list[str]:
+    """What the reference said right after each agent line matching the pattern."""
+    replies = []
+    for index, line in enumerate(transcript):
+        if line["speaker"] != "agent" or not pattern.search(line["text"]):
+            continue
+        said = []
+        for later in transcript[index + 1 :]:
+            if later["speaker"] == "agent":
+                if said:
+                    break
+                continue
+            said.append(later["text"])
+        if said:
+            replies.append(" ".join(said))
+            if first_only:
+                break
+    return replies
+
+
+def _identity_item(transcript: list[dict], spell_ask: re.Pattern, say_ask: re.Pattern, record: str | None, *, greeting: bool) -> dict:
+    said = _replies(transcript, say_ask)
+    # Names heard anywhere they were offered: the greeting ("Yes, this is Dana Cole") or before the letters ("It's Mercy General, M E R C Y").
+    heard = said + (_replies(transcript, GREETING, first_only=True) if greeting else []) + _replies(transcript, spell_ask, first_only=True)
+    spoken = None
+    if record:
+        if any(spoken_match(text, record) == "match" for text in heard):
+            spoken = "match"
+        elif any(spoken_match(text, record) == "differ" for text in said):
+            spoken = "differ"
+    name, confirmed, agreed = _answer(transcript, spell_ask, record)
+    if spoken == "match":
+        return {"value": record, "spelled": _spelled_form(name) if name else None, "source": "spoken_matches_records", "status": "confirmed"}
     if name is None:
         return {"value": record or None, "spelled": None, "source": "records" if record else None, "status": "unconfirmed"}
     exact = bool(record) and _letters(name) == _letters(record)
-    close = not exact and bool(record) and close_to_records(name, record)
+    close = not exact and bool(record) and any(close_to_records(item, record) or close_letters(item, record) for item in [name, *agreed])
     if exact or close:
         return {
             "value": record,
@@ -187,16 +298,16 @@ def _identity_item(transcript: list[dict], ask: re.Pattern, record: str | None) 
             "source": "spelled_matches_records" if exact else "spelled_close_to_records",
             "status": "confirmed",
         }
-    return {
-        "value": name,
-        "spelled": _spelled_form(name),
-        "source": "spelled",
-        "status": "mismatch" if confirmed and record else "confirmed" if confirmed else "unconfirmed",
-    }
+    if not record:
+        status = "confirmed" if confirmed else "unconfirmed"
+    else:
+        # A mismatch needs the spelling they agreed to, and what they said if they said anything, to clearly differ.
+        status = "mismatch" if confirmed and all(_clearly_differs(item, record) for item in [name, *agreed]) else "unconfirmed"
+    return {"value": name, "spelled": _spelled_form(name), "source": "spelled", "status": status}
 
 
 def verify_identity(transcript: list[dict], *, reference_name: str | None, organization: str | None) -> dict:
     return {
-        "reference_name": _identity_item(transcript, ASK_REFERENCE_NAME, reference_name),
-        "organization": _identity_item(transcript, ASK_ORGANIZATION, organization),
+        "reference_name": _identity_item(transcript, ASK_REFERENCE_NAME, ASK_SAY_NAME, reference_name, greeting=True),
+        "organization": _identity_item(transcript, ASK_ORGANIZATION, ASK_SAY_ORGANIZATION, organization, greeting=False),
     }

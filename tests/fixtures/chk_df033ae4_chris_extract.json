@@ -1,0 +1,53 @@
+{
+ "recalled_title": null,
+ "recalled_from": "June 20, 24",
+ "recalled_to": "September 20, 25",
+ "relationship_confirmed": true,
+ "supervisor_confirmed": true,
+ "would_rehire": "yes",
+ "red_flags": [],
+ "mostly_generic": false,
+ "concrete_examples": [],
+ "findings": [
+  {
+   "claim": "Reliability with attendance and readiness for shifts",
+   "quote": "Actually, can't I can't remember her either ever being late, and she picked up 2 extra night shift in 1 week.",
+   "t_seconds": 223.0,
+   "sentiment": "positive"
+  },
+  {
+   "claim": "Working under pressure",
+   "quote": "Please stay calm under pressure.",
+   "t_seconds": 266.0,
+   "sentiment": "positive"
+  }
+ ],
+ "answers": [
+  {
+   "question_id": "reliability",
+   "answer": "Actually, can't I can't remember her either ever being late, and she picked up 2 extra night shift in 1 week."
+  },
+  {
+   "question_id": "rehire",
+   "answer": "Absolutely. I would hire her again without hesitation."
+  },
+  {
+   "question_id": "working_style",
+   "answer": "Please stay calm under pressure."
+  }
+ ],
+ "name_spellings": [
+  {
+   "name": "Chris Hale",
+   "kind": "person",
+   "spelled": "c h r I s h a l e",
+   "confirmed": true
+  },
+  {
+   "name": "Nercy General",
+   "kind": "organization",
+   "spelled": "n e r c y g e n e r a l",
+   "confirmed": true
+  }
+ ]
+}
