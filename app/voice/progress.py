@@ -24,7 +24,7 @@ def _words(text: str) -> set[str]:
     return {word for word in re.findall(r"[a-z']+", text.lower()) if len(word) >= 4}
 
 
-def _asks(agent_text: str, question: str) -> bool:
+def asks(agent_text: str, question: str) -> bool:
     """The agent paraphrases, so a line asks a question when it carries most words of one of its sentences."""
     said = _words(agent_text)
     for sentence in re.split(r"(?<=[.?!])\s+", question):
@@ -45,7 +45,7 @@ def answered_questions(transcript: list[dict], texts: dict[str, str]) -> list[st
     for index, line in enumerate(transcript):
         if line["speaker"] != "agent" or any(ask.search(line["text"]) for ask in IDENTITY_ASKS):
             continue
-        qid = next((qid for qid, text in texts.items() if _asks(line["text"], text)), None)
+        qid = next((qid for qid, text in texts.items() if asks(line["text"], text)), None)
         if qid is None:
             continue
         if asked and asked[-1][1] == qid:

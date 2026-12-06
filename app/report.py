@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from difflib import SequenceMatcher
 
 from app.guardrail import scrub_plain
 from app.display import display_text
@@ -16,20 +17,54 @@ MAX_CITED_FINDINGS = 3
 SCORE_WORDS = ("recommend", "confidence", "signal")
 
 
-def quote_in_transcript(quote: str | None, transcript: list[dict]) -> bool:
+QUOTE_MATCH = 0.8
+
+
+def _quote_words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9']+", text.lower())
+
+
+def locate_quote(quote: str | None, transcript: list[dict]) -> str | None:
+    """The transcript words a quote stands for.
+
+    The model often tidies the transcriber's garble or joins two lines, so a quote counts when most of its words
+    appear in order in one to three consecutive lines the reference spoke.
+    """
     if not quote or not quote.strip() or quote.strip() == "[redacted]":
-        return False
+        return None
     blob = "\n".join((line.get("text") or "") for line in transcript).lower()
-    return quote.strip().lower() in blob
+    if quote.strip().lower() in blob:
+        return quote.strip()
+    wanted = _quote_words(quote)
+    if len(wanted) < 4:
+        return None
+    runs: list[list[str]] = [[]]
+    for line in transcript:
+        if line.get("speaker") == "reference" and (line.get("text") or "").strip():
+            runs[-1].append(line["text"].strip())
+        elif runs[-1]:
+            runs.append([])
+    for size in (1, 2, 3):
+        for run in runs:
+            for start in range(len(run) - size + 1):
+                text = " ".join(run[start : start + size])
+                blocks = SequenceMatcher(None, wanted, _quote_words(text), autojunk=False).get_matching_blocks()
+                if sum(block.size for block in blocks) >= QUOTE_MATCH * len(wanted):
+                    return text
+    return None
+
+
+def quote_in_transcript(quote: str | None, transcript: list[dict]) -> bool:
+    return locate_quote(quote, transcript) is not None
 
 
 def keep_findings(findings: list[dict], transcript: list[dict]) -> list[dict]:
     kept = []
     for finding in findings:
-        quote = (finding.get("quote") or "").strip()
         if finding.get("t_seconds") is None:
             continue
-        if not quote_in_transcript(quote, transcript):
+        quote = locate_quote(finding.get("quote"), transcript)
+        if quote is None:
             continue
         if any(existing["quote"].lower() == quote.lower() for existing in kept):
             continue

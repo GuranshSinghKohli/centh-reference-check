@@ -34,7 +34,8 @@ from app.normalize import (
 )
 from app.display import display_quote, display_text
 from app.names import mask_names
-from app.report import draft_narrative, keep_findings, quote_in_transcript, recommendation_reasons, signal_rule
+from app.examples import count_examples
+from app.report import draft_narrative, keep_findings, recommendation_reasons, signal_rule
 from app.samples import sample_reply
 from app.scheduling import demo_ignores_call_window, next_window_open, slot_for_reply, within_call_hours, within_window, zone
 from app.scoring import percent_of_achievable, rollup, score_signal, score_source
@@ -1104,7 +1105,7 @@ def _finalize(
     redactions = detect_redactions(transcript)
     clean = scrub_transcript(transcript, redactions)
     findings = [item.model_dump() for item in extract.findings]
-    example_count = sum(1 for item in extract.concrete_examples if quote_in_transcript(item.quote, clean))
+    example_count = count_examples([item.quote for item in extract.concrete_examples], clean)
     equals, ring = _contact_risk(session, ref, candidate)
     if equals:
         _flag(check, "self_contact")

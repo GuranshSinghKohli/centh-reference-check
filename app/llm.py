@@ -173,7 +173,11 @@ def extract_interview_llm(transcript: list[dict], question_ids: list[str]) -> In
     return _parse(
         "Extract what the reference recalled. Do not infer the candidate's claimed "
         "title or dates; only use what the reference said. Every finding quote must be "
-        "copied from the transcript. Question ids to answer if present: "
+        "copied from the transcript word for word, keeping the transcriber's mistakes; never fix or paraphrase it. "
+        "concrete_examples lists each specific event the reference described: something the candidate did on a "
+        "particular occasion, such as covering extra shifts, catching a medication error, or calling a rapid response. "
+        "Give one entry per event, quoting the reference's own line. General praise like 'she was reliable' is not an example. "
+        "Question ids to answer if present: "
         + ", ".join(question_ids)
         + ". Leave red_flags empty unless they described patient safety, a termination, "
         "or a reliability problem. Do not include protected characteristics in findings. "

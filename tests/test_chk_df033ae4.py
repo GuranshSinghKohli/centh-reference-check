@@ -137,3 +137,67 @@ def test_a_spoken_match_is_settled_so_a_resumed_call_does_not_ask_again():
     ]
     progress = interview_progress(transcript, load_client("sunrise_staffing"), reference_name="Chris Hale", organization="Mercy General")
     assert progress["identified"] == ["reference_name", "organization"]
+
+
+# ---- 2. Concrete examples: the events they told are counted even when the model's quote is tidied or missing ----
+
+
+def _extract(name):
+    from app.llm import InterviewExtract
+
+    return InterviewExtract.model_validate(json.loads((FIXTURES / f"chk_df033ae4_{name}_extract.json").read_text()))
+
+
+@pytest.mark.parametrize("transcript, events", [
+    (DANA_CALL, ["covered an open shift for 2 nights", "wrong dose for a patient with kidney problems"]),
+    (CHRIS_CALL, ["picked up 2 extra night shift", "blood pressure dropped suddenly"]),
+])
+def test_the_events_each_reference_told_are_found_in_the_transcript(transcript, events):
+    from app.examples import detect_examples
+
+    found = " | ".join(item["quote"] for item in detect_examples(transcript))
+    assert len(detect_examples(transcript)) >= 2, found
+    for event in events:
+        assert event in found
+
+
+@pytest.mark.parametrize("transcript, name", [(DANA_CALL, "dana"), (CHRIS_CALL, "chris")])
+def test_the_live_extract_now_earns_the_examples_points(transcript, name):
+    from app.examples import count_examples
+    from app.scoring import score_source
+
+    extract = _extract(name)
+    count = count_examples([item.quote for item in extract.concrete_examples], transcript)
+    assert count >= 2
+    source = score_source(
+        relationship_confirmed=True, claimed_from="2024-02", claimed_to="2025-11", recalled_from=None, recalled_to=None,
+        claimed_title=None, recalled_title=None, supervisor_confirmed=True, email_domain_matches_org=True,
+        concrete_examples=count, equals_candidate_contact=False, reference_ring=False,
+    )
+    assert "+15 at least two concrete examples" in source.reasons
+
+
+def test_a_tidied_quote_and_one_split_over_two_lines_still_verify():
+    from app.report import keep_findings, locate_quote
+
+    tidied = "She caught a medication order that had the wrong dose for a patient with kidney problems."
+    assert "She wants got a medication" in locate_quote(tidied, DANA_CALL)
+    split = "A post op patient's blood pressure dropped suddenly. She took the message early and called a rapid response."
+    located = locate_quote(split, CHRIS_CALL)
+    assert located and "dropped suddenly" in located and "called a rapid response" in located
+    kept = keep_findings([{"claim": "Caught a dosing error", "quote": tidied, "t_seconds": 184.0, "sentiment": "positive"}], DANA_CALL)
+    assert kept[0]["quote"].startswith("And she she is very thorough.")
+
+
+def test_general_praise_and_recall_answers_are_not_examples():
+    from app.examples import detect_examples
+    from app.report import locate_quote
+
+    transcript = [
+        {"t_seconds": 0, "speaker": "agent", "text": "When did you work together? A month and year for the start and the end is enough."},
+        {"t_seconds": 2, "speaker": "reference", "text": "We worked together from June 2024 to September 2025 on nights."},
+        {"t_seconds": 4, "speaker": "agent", "text": "How reliable were they with attendance?"},
+        {"t_seconds": 6, "speaker": "reference", "text": "She was always reliable and a great colleague to have around."},
+    ]
+    assert detect_examples(transcript) == []
+    assert locate_quote("She saved a patient during a code.", transcript) is None
