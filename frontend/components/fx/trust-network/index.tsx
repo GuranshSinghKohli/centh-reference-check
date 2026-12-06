@@ -14,7 +14,7 @@ import { TrustNetworkSvg } from "./trust-network-svg";
 const Scene = dynamic(() => import("./trust-network-scene"), { ssr: false, loading: () => null });
 
 /** Device pixel ratio ceiling for the canvas; 1.5 keeps Retina sharp without paying for 2x. */
-export const MAX_DPR = 1.5;
+export const DPR = 1;
 
 let webgl: boolean | null = null;
 function hasWebGL(): boolean {
@@ -93,7 +93,7 @@ export function TrustNetwork({ model, className }: { model: NetworkModel; classN
       {show3D && (
         <SceneBoundary onError={() => setFailed(true)}>
           <div className={cn("absolute inset-0 transition-opacity duration-500", ready ? "opacity-100" : "opacity-0")}>
-            <Scene model={model} palette={PALETTES[dark ? "dark" : "light"]} dark={dark} active={active} maxDpr={MAX_DPR} pointer={pointer} onReady={onReady} onFps={onFps} />
+            <Scene model={model} palette={PALETTES[dark ? "dark" : "light"]} dark={dark} active={active} dpr={DPR} pointer={pointer} onReady={onReady} onFps={onFps} />
           </div>
         </SceneBoundary>
       )}

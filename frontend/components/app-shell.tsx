@@ -75,16 +75,18 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
       <div className="relative z-10 flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b bg-background/80 px-4 backdrop-blur-md md:px-8">
-          <nav aria-label="Main" className="flex gap-1 md:hidden">
+          <nav aria-label="Main" className="-mx-1 flex min-w-0 gap-1 overflow-x-auto px-1 md:hidden">
             {NAV.map(({ href, label }) => (
               <Link key={href} href={href} aria-current={isActive(pathname, href) ? "page" : undefined} className={cn("rounded-md px-2 py-1 text-sm", isActive(pathname, href) ? "bg-secondary font-medium" : "text-muted-foreground")}>
                 {label}
               </Link>
             ))}
           </nav>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             <CommandPalette />
-            <ModeBadge />
+            <div className="hidden sm:block">
+              <ModeBadge />
+            </div>
             <ThemeToggle />
           </div>
         </header>

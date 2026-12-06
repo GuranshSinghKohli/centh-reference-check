@@ -8,7 +8,8 @@ import type { NetworkModel } from "@/lib/activity";
 
 import { evidencePosition, levelColor, ORBIT_RADIUS, refPosition, type Palette } from "./layout";
 
-const FRAME_MS = 1000 / 60;
+const IDLE_FRAME_MS = 1000 / 30;
+const LIVE_FRAME_MS = 1000 / 60;
 const PULSES_PER_LINE = 3;
 
 export interface SceneProps {
@@ -16,14 +17,14 @@ export interface SceneProps {
   palette: Palette;
   dark: boolean;
   active: boolean;
-  maxDpr: number;
+  dpr: number;
   pointer: RefObject<{ x: number; y: number }>;
   onReady: () => void;
   onFps?: (fps: number) => void;
 }
 
-/** Renders on demand from our own loop: capped at 60fps, and fully stopped while `active` is false. */
-function Driver({ active, onFps }: { active: boolean; onFps?: (fps: number) => void }) {
+/** Renders on demand from our own loop: 30fps when idle, 60fps only while call pulses move, stopped while `active` is false. */
+function Driver({ active, live, onFps }: { active: boolean; live: boolean; onFps?: (fps: number) => void }) {
   const advance = useThree((state) => state.advance);
   useEffect(() => {
     advance(performance.now());
@@ -32,9 +33,10 @@ function Driver({ active, onFps }: { active: boolean; onFps?: (fps: number) => v
     let last = 0;
     let frames = 0;
     let windowStart = performance.now();
+    const frameMs = live ? LIVE_FRAME_MS : IDLE_FRAME_MS;
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
-      if (now - last < FRAME_MS - 1) return;
+      if (now - last < frameMs - 1) return;
       last = now;
       advance(now);
       frames += 1;
@@ -46,7 +48,7 @@ function Driver({ active, onFps }: { active: boolean; onFps?: (fps: number) => v
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [active, advance, onFps]);
+  }, [active, live, advance, onFps]);
   return null;
 }
 
@@ -184,18 +186,18 @@ function Network({ model, palette, dark, pointer }: Pick<SceneProps, "model" | "
   );
 }
 
-export default function TrustNetworkScene({ model, palette, dark, active, maxDpr, pointer, onReady, onFps }: SceneProps) {
+export default function TrustNetworkScene({ model, palette, dark, active, dpr, pointer, onReady, onFps }: SceneProps) {
   return (
     <Canvas
       frameloop="never"
-      dpr={[1, maxDpr]}
+      dpr={dpr}
       camera={{ position: [0, 0, 6.1], fov: 40 }}
       gl={{ antialias: true, alpha: true, powerPreference: "low-power" }}
       onCreated={onReady}
       aria-hidden
       style={{ position: "absolute", inset: 0 }}
     >
-      <Driver active={active} onFps={onFps} />
+      <Driver active={active} live={model.refs.some((ref) => ref.calling)} onFps={onFps} />
       <Network model={model} palette={palette} dark={dark} pointer={pointer} />
     </Canvas>
   );
