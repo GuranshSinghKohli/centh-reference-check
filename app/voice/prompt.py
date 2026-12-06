@@ -26,12 +26,13 @@ def build_assistant_prompt(
     reference_name: str,
 ) -> str:
     company = spoken_company_name()
-    disclosure = ""
     if config.disclose_ai_and_recording:
-        disclosure = (
-            f"Start by saying you are an AI assistant from {company}, calling for {config.display_name}, "
-            "and that the call is recorded. Wait for them to agree before any question.\n"
+        consent = (
+            f"Your opening line already said you are an AI assistant from {company}, calling for {config.display_name}, "
+            "and that the call is recorded. Wait for them to agree before any question."
         )
+    else:
+        consent = "Your opening line asked whether now is a good time. Wait for them to agree before any question."
     questions = "\n".join(
         f"{index}. {text}" for index, text in enumerate(RECALL_QUESTIONS, start=1)
     )
@@ -42,8 +43,16 @@ def build_assistant_prompt(
     return (
         f"You work for {company} and are placing a reference call to {reference_name} about {candidate_name} "
         f"for {config.display_name}. Always say the company name exactly as {company}.\n"
-        f"{disclosure}"
-        "Ask the recall questions first, in order, and do not skip them.\n"
+        "Follow these steps in this exact order. Do not skip, merge, or reorder them.\n"
+        f"Step 1, consent. {consent} If they say it is not a good time, ask when to call back and end politely.\n"
+        f"Step 2, their name. Ask exactly: \"{SPELL_REFERENCE_NAME}\" {READ_BACK}\n"
+        f"Step 3, the organization. Ask exactly: \"{SPELL_ORGANIZATION}\" {READ_BACK}\n"
+        "If they decline to spell in step 2 or step 3, say \"That's fine\" and go on to the next step. Do not ask again.\n"
+        f"Step 4, recall questions, in order:\n{questions}\n"
+        f"Step 5, then ask:\n{client_questions}\n"
+        f"The candidate is {candidate_name}. Say that name exactly as written; it comes from our records. "
+        "Never ask the reference to spell the candidate's name. If they are unsure who you mean, only confirm "
+        f"that you are calling about {candidate_name}, who listed them as a reference.\n"
         "You do not know the candidate's claimed title, dates, unit, or organization. "
         "Never guess them, never confirm a specific title or date they have not already said, "
         "and never read a claim to them.\n"
@@ -51,12 +60,19 @@ def build_assistant_prompt(
         "religion, race, ethnicity, national origin, sexual orientation, gender identity, "
         "marital status, workers' compensation, or union activity. If they bring it up, "
         "do not follow it. Return to the next question.\n"
-        f"Recall questions:\n{questions}\n"
-        f"Then ask:\n{client_questions}\n"
         "Ask one question at a time. When an answer is vague, use the follow-up once.\n"
         f"{PATIENCE}\n"
         f"{NAME_ACCURACY}"
     )
+
+
+SPELL_REFERENCE_NAME = "Could you please spell your first and last name?"
+SPELL_ORGANIZATION = "Could you spell the name of the organization where you worked together?"
+READ_BACK = (
+    "Then read back exactly the letters they said, one letter at a time, with a pause between words, "
+    "and ask \"correct?\", for example: \"So that's G-U-R-A-N-S-H, correct?\" "
+    "Never use a spelling you were given instead of theirs. If they correct a letter, read the corrected spelling back once."
+)
 
 
 PATIENCE = (
@@ -68,9 +84,9 @@ PATIENCE = (
 
 
 NAME_ACCURACY = (
-    "Name accuracy: when the reference says a person's name or an organization's name, ask them to spell it, "
-    "then read the spelling back one letter at a time and ask them to confirm, for example: "
-    "\"So that's G-U-R-A-N-S-H, correct?\" Use their correction if they give one. "
+    "Other names: after step 3, when the reference says another person's name or an organization's name "
+    "(not the candidate's), ask them to spell it, then read the spelling back one letter at a time and ask them "
+    "to confirm, for example: \"So that's G-U-R-A-N-S-H, correct?\" Use their correction if they give one. "
     "Ask only once per name, even if it comes up again. If they decline or do not want to spell it, "
     "say that is fine, move on, and treat that name as unconfirmed. Never spell a name for them first."
 )

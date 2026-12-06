@@ -71,6 +71,42 @@ def test_assistant_stops_speaking_when_the_reference_talks(monkeypatch):
     assert stop["backoffSeconds"] >= 1
 
 
+# ---- 2. Fixed call order with spelling steps ----
+
+SPELL_NAME = "Could you please spell your first and last name?"
+SPELL_ORG = "Could you spell the name of the organization where you worked together?"
+
+
+@pytest.mark.parametrize("client_id", ["sunrise_staffing", "metro_health_vms"])
+def test_prompt_runs_consent_then_spelling_then_recall_then_client_questions(client_id):
+    config = load_client(client_id)
+    prompt = build_assistant_prompt(config, candidate_name="Elena Park", reference_name="Dana Cole")
+    consent = prompt.index("Step 1")
+    name = prompt.index(SPELL_NAME)
+    org = prompt.index(SPELL_ORG)
+    recall = prompt.index("When did you work together")
+    client = prompt.index(config.questions[0].text)
+    assert consent < name < org < recall < client
+    assert prompt.index("Step 2") < name < prompt.index("Step 3") < org < prompt.index("Step 4") < recall < prompt.index("Step 5") < client
+
+
+def test_spelling_steps_read_back_letter_by_letter_and_never_spell_first():
+    prompt = _prompt()
+    step2 = prompt[prompt.index("Step 2") : prompt.index("Step 4")]
+    assert "one letter at a time" in step2
+    assert "correct?" in step2
+    assert "exactly the letters they said" in step2
+    assert "D-A-N-A" not in prompt
+
+
+def test_candidate_name_is_never_spelled_only_said_and_confirmed():
+    prompt = _prompt()
+    assert "Never ask the reference to spell the candidate's name" in prompt
+    assert "Say that name exactly as written" in prompt
+    assert "E-L-E-N-A" not in prompt
+    assert "Mercy" not in prompt
+
+
 def test_prompt_tells_the_agent_to_wait_for_unfinished_answers():
     prompt = _prompt()
     assert "Take your time" in prompt
