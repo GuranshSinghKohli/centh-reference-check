@@ -6,8 +6,10 @@ import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useSyncExternalStore, type ReactNode } from "react";
 
+import { CommandPalette } from "@/components/command-palette";
 import { AmbientBackdrop } from "@/components/fx/ambient-backdrop";
 import { Button } from "@/components/ui/button";
+import { StateToasts } from "@/components/state-toasts";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useMeta } from "@/lib/queries";
@@ -30,6 +32,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="relative isolate flex min-h-screen">
       <AmbientBackdrop />
+      <StateToasts />
       <aside className="sticky top-0 z-10 hidden h-screen w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar px-3 py-5 md:flex">
         <Link href="/" className="mb-8 flex items-baseline gap-2 px-3">
           <span className="text-lg font-semibold tracking-tight text-foreground">Centh</span>
@@ -80,6 +83,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-2">
+            <CommandPalette />
             <ModeBadge />
             <ThemeToggle />
           </div>

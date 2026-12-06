@@ -16,10 +16,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { api, type CandidateRow, type ClientSummary } from "@/lib/api";
 import { issueLabel, stateLabel } from "@/lib/format";
 import { useAction, useCandidates, useClients } from "@/lib/queries";
+import { useHashTarget } from "@/lib/use-hash-target";
 
 export function CandidatesPage() {
   const candidates = useCandidates();
   const clients = useClients();
+  useHashTarget(!!candidates.data && !!clients.data);
   const [q, setQ] = useState("");
   const search = useDeferredValue(q.trim().toLowerCase());
   const rows = (candidates.data ?? []).filter(
@@ -81,7 +83,7 @@ function CandidatesTable({ rows, clients }: { rows: CandidateRow[]; clients: Cli
         </TableHeader>
         <TableBody>
           {rows.map((row, index) => (
-            <TableRow key={row.candidate_id} data-candidate={row.candidate_id} className="fx-rise" style={stagger(index)}>
+            <TableRow key={row.candidate_id} id={row.candidate_id} data-candidate={row.candidate_id} className="fx-rise fx-anchor" style={stagger(index)}>
               <TableCell className="py-3 pl-5 whitespace-normal">
                 <p className="font-medium">{row.full_name}</p>
                 <p className="text-xs text-muted-foreground">

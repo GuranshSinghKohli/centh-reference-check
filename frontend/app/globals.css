@@ -365,7 +365,19 @@
   100% { background-color: transparent; }
 }
 
+.fx-anchor {
+  scroll-margin-top: 5rem;
+}
+.fx-anchor.fx-targeted {
+  outline: 2px solid color-mix(in oklch, var(--teal) 70%, transparent);
+  outline-offset: -2px;
+}
+.fx-anchor.fx-targeted > td {
+  animation: fx-flash 1.6s ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .fx-anchor.fx-targeted > td,
   .fx-wave,
   .fx-reveal,
   .fx-reveal .fx-draw,

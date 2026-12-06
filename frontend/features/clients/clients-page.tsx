@@ -13,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api, type ClientSummary } from "@/lib/api";
 import { atsLabel, humanize } from "@/lib/format";
 import { useAction, useClients } from "@/lib/queries";
+import { useHashTarget } from "@/lib/use-hash-target";
 import { cn } from "@/lib/utils";
 
 const CHANNEL: Record<string, string> = { sms: "SMS", email: "Email", voice: "Voice" };
@@ -51,6 +52,7 @@ const RULES: RuleRow[] = [
 
 export function ClientsPage() {
   const { data, error, isPending, refetch } = useClients();
+  useHashTarget(!!data);
   return (
     <>
       <PageHeader title="Clients" description="Each client's rules for reference checks. A teal dot marks a rule that differs between clients." />
@@ -86,7 +88,7 @@ function ClientGrid({ clients }: { clients: ClientSummary[] }) {
 function ClientCard({ client, differs, index }: { client: ClientSummary; differs: Set<string>; index: number }) {
   const importer = useAction(() => api.importClient(client.client_id));
   return (
-    <article aria-labelledby={`client-${client.client_id}`} className="fx-rise flex flex-col rounded-xl border bg-card shadow-surface" style={stagger(index)}>
+    <article id={client.client_id} aria-labelledby={`client-${client.client_id}`} className="fx-rise fx-anchor flex flex-col rounded-xl border bg-card shadow-surface" style={stagger(index)}>
       <header className="flex items-start justify-between gap-3 p-5">
         <div>
           <h2 id={`client-${client.client_id}`} className="text-base font-semibold">
