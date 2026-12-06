@@ -6,6 +6,7 @@ Every send goes to TEST_PHONE. The real number is kept on the message.
 from __future__ import annotations
 
 import os
+import re
 
 from sqlmodel import Session
 
@@ -22,6 +23,20 @@ def messaging_mode() -> str:
     return os.getenv("MESSAGING_MODE", "simulated")
 
 
+ROUTING_CODES = re.compile(r"\s*(?:Keep this code in the reply:\s*)?\b(?:check:CHK-[A-Z0-9]+|ref:[0-9a-f]{12})\b")
+
+
+def show_routing_codes() -> bool:
+    return os.getenv("SHOW_ROUTING_CODES", "").strip() == "1"
+
+
+def without_routing_codes(body: str) -> str:
+    """Replies route by the sender's number; the codes only help when debugging."""
+    if show_routing_codes():
+        return body
+    return ROUTING_CODES.sub("", body).strip()
+
+
 def send_sms(
     session: Session,
     *,
@@ -30,6 +45,7 @@ def send_sms(
     intended_address: str | None,
     body: str,
 ) -> Message:
+    body = without_routing_codes(body)
     sent_to = test_phone()
     status, provider_id, error = "simulated", None, None
     if messaging_mode() == "live":

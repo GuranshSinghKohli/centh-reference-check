@@ -178,6 +178,43 @@ def test_desk_links_to_the_other_check_in_the_ring():
     assert f'href="/checks/{second_id}"' in client.get(f"/checks/{first_id}").text
 
 
+# ---- 5a. Routing codes hidden in SMS unless SHOW_ROUTING_CODES=1 ----
+
+
+def _sms_bodies(session, check_id):
+    from app.models import Message
+
+    return [m.body for m in session.exec(select(Message).where(Message.check_id == check_id, Message.direction == "outbound", Message.channel == "sms")).all()]
+
+
+def test_sms_hides_routing_codes_by_default():
+    with get_session() as session:
+        check, refs = _refs(session)
+        bodies = _sms_bodies(session, check.check_id)
+        assert len(bodies) >= 3
+        assert not [body for body in bodies if "check:" in body or "ref:" in body or "Keep this code" in body]
+
+
+def test_show_routing_codes_puts_them_back(monkeypatch):
+    monkeypatch.setenv("SHOW_ROUTING_CODES", "1")
+    with get_session() as session:
+        check, refs = _refs(session)
+        bodies = _sms_bodies(session, check.check_id)
+        assert any(f"check:{check.check_id}" in body for body in bodies)
+        assert any(f"ref:{refs[0].ref_id}" in body for body in bodies)
+
+
+def test_reply_without_a_code_still_reaches_the_right_check():
+    from app.workflow import handle_inbound_sms
+
+    with get_session() as session:
+        import_workbook(session, "sunrise_staffing", only={"CAN-1001"})
+        check = session.exec(select(Check).where(Check.candidate_id == "CAN-1001")).one()
+        assert "check:" not in _sms_bodies(session, check.check_id)[0]
+        handle_inbound_sms(session, "+15555550199", sample_reply(SUNRISE, "CAN-1001"))
+        assert len(session.exec(select(Reference).where(Reference.check_id == check.check_id)).all()) == 2
+
+
 # ---- 3. Title rule compares the recalled title with the candidate's own claim ----
 
 
