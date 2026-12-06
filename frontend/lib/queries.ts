@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { api, type ActionResult } from "@/lib/api";
@@ -30,6 +30,14 @@ export function useChecks(filters: { state?: string; client?: string; q?: string
 
 export function useCheck(id: string) {
   return useQuery({ queryKey: keys.check(id), queryFn: () => api.check(id), refetchInterval: POLL_MS });
+}
+
+/** Full details for several checks at once; shares the per-check cache with the detail page. */
+export function useCheckDetails(ids: string[]) {
+  return useQueries({
+    queries: ids.map((id) => ({ queryKey: keys.check(id), queryFn: () => api.check(id), refetchInterval: 5000 })),
+    combine: (results) => ({ data: results.flatMap((result) => (result.data ? [result.data] : [])), pending: results.some((result) => result.isPending) }),
+  });
 }
 
 export function useCandidates() {

@@ -65,6 +65,15 @@ export function localDateTime(iso: string | null | undefined): string {
   return new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(new Date(iso));
 }
 
+/** Coarse relative time for activity feeds: "just now", "4m ago", "3h ago", "2d ago". */
+export function ago(iso: string, now: number = Date.now()): string {
+  const seconds = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
+  if (seconds < 45) return "just now";
+  if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))}m ago`;
+  if (seconds < 86400) return `${Math.round(seconds / 3600)}h ago`;
+  return `${Math.round(seconds / 86400)}d ago`;
+}
+
 export function atsLabel(type: string): string {
   return ({ bullhorn: "Bullhorn", vms: "VMS" } as Record<string, string>)[type] ?? humanize(type);
 }

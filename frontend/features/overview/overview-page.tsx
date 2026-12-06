@@ -1,6 +1,7 @@
 "use client";
 
 import { useReducedMotion } from "framer-motion";
+import { useMemo } from "react";
 import { ArrowRight, Inbox, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts";
@@ -15,7 +16,11 @@ import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } f
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Overview } from "@/lib/api";
 import { duration, humanize, shortDuration, stateLabel } from "@/lib/format";
-import { useOverview } from "@/lib/queries";
+import { activityFeed, detailIds, pickHeroCheck } from "@/lib/activity";
+import { useCheckDetails, useChecks, useOverview } from "@/lib/queries";
+
+import { ActivityFeed } from "./activity-feed";
+import { OverviewHero } from "./overview-hero";
 
 const STATE_ORDER = ["awaiting_references", "contacting_references", "scheduled", "interviewing", "reporting", "completed", "needs_review", "failed", "cancelled"];
 
@@ -64,15 +69,23 @@ function NoChecks() {
 function OverviewSkeleton() {
   return (
     <div className="space-y-6" aria-busy="true" aria-label="Loading overview">
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border lg:grid-cols-4">
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="space-y-2.5 bg-card px-5 py-4">
-            <Skeleton className="h-3 w-24" />
-            <Skeleton className="h-8 w-16" />
-            <Skeleton className="h-3 w-28" />
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+        <div className="flex flex-col justify-center gap-3">
+          <Skeleton className="h-7 w-4/5" />
+          <Skeleton className="h-4 w-3/5" />
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="space-y-2.5 rounded-xl border bg-card px-4 py-3.5">
+                <Skeleton className="h-3 w-24" />
+                <Skeleton className="h-8 w-16" />
+                <Skeleton className="h-3 w-28" />
+              </div>
+            ))}
           </div>
-        ))}
+        </div>
+        <Skeleton className="min-h-[340px] rounded-2xl" />
       </div>
+      <Skeleton className="h-20 rounded-xl" />
       <div className="grid gap-6 lg:grid-cols-3">
         <Skeleton className="h-72 rounded-xl lg:col-span-2" />
         <Skeleton className="h-72 rounded-xl" />
@@ -87,31 +100,45 @@ function OverviewSkeleton() {
 
 function OverviewBody({ data }: { data: Overview }) {
   const decided = data.clear_count + data.review_count;
+  const checks = useChecks({});
+  const rows = useMemo(() => checks.data ?? [], [checks.data]);
+  const heroRow = useMemo(() => pickHeroCheck(rows), [rows]);
+  const ids = useMemo(() => {
+    const recent = detailIds(rows);
+    return heroRow && !recent.includes(heroRow.check_id) ? [heroRow.check_id, ...recent] : recent;
+  }, [rows, heroRow]);
+  const details = useCheckDetails(ids);
+  const hero = details.data.find((detail) => detail.check.check_id === heroRow?.check_id) ?? null;
+  const withCalls = rows.filter((row) => row.state !== "awaiting_references" && row.state !== "cancelled");
+  const callsComplete = withCalls.every((row) => ids.includes(row.check_id));
+  const feed = useMemo(() => activityFeed(details.data), [details.data]);
   return (
     <div className="space-y-6">
-      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border shadow-surface lg:grid-cols-4">
-        <Kpi index={0} label="Active checks" value={String(data.active_checks)} note={`${data.total_checks} in total`} />
-        <Kpi index={1} label="Completed today" value={String(data.completed_today)} note={`${decided} with a result`} />
-        <Kpi index={2} label="Avg time to clear" value={duration(data.avg_time_to_clear_seconds)} note={data.clear_count ? `across ${data.clear_count} clear` : "no clear results yet"} />
-        <Kpi index={3} label="Sent to review" value={data.review_percent === null ? "—" : `${data.review_percent}%`} note={decided ? `${data.review_count} of ${decided} results` : "no results yet"} />
+      <OverviewHero data={data} hero={hero} details={checks.isSuccess && !details.pending ? details.data : null} callsComplete={callsComplete} />
+      <dl className="fx-rise grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border shadow-surface lg:grid-cols-4" style={stagger(6)}>
+        <Kpi label="Active checks" value={String(data.active_checks)} note={`${data.total_checks} in total`} />
+        <Kpi label="Completed today" value={String(data.completed_today)} note={`${decided} with a result`} />
+        <Kpi label="Sent to review" value={data.review_percent === null ? "—" : `${data.review_percent}%`} note={decided ? `${data.review_count} of ${decided} results` : "no results yet"} />
+        <Kpi label="Waiting on a person" value={String(data.needs_attention.length)} note={data.needs_attention.length ? "see Needs attention" : "nothing waiting"} />
       </dl>
       <div className="grid gap-6 lg:grid-cols-3">
-        <StateChart data={data} index={4} />
-        <NeedsAttention data={data} index={5} />
+        <StateChart data={data} index={7} />
+        <ActivityFeed items={feed} loading={checks.isPending || details.pending} index={8} />
       </div>
-      <div className="grid gap-6 lg:grid-cols-2">
-        <StageChart data={data} index={6} />
-        <ConfidenceChart data={data} index={7} />
+      <div className="grid gap-6 lg:grid-cols-3">
+        <NeedsAttention data={data} index={9} />
+        <StageChart data={data} index={10} />
+        <ConfidenceChart data={data} index={10} />
       </div>
     </div>
   );
 }
 
-function Kpi({ index, label, value, note }: { index: number; label: string; value: string; note: string }) {
+function Kpi({ label, value, note }: { label: string; value: string; note: string }) {
   return (
-    <div className="bg-card px-5 py-4">
+    <div className="bg-card px-5 py-3.5">
       <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
-      <dd className="fx-rise mt-1 text-3xl font-semibold tracking-tight tabular" style={stagger(index)}>{value}</dd>
+      <dd className="mt-1 text-xl font-semibold tracking-tight tabular">{value}</dd>
       <dd className="mt-0.5 text-xs text-muted-foreground">{note}</dd>
     </div>
   );
@@ -221,14 +248,14 @@ function ConfidenceChart({ data, index }: { data: Overview; index: number }) {
   const signal: LevelRow[] = (["positive", "mixed", "concerning"] as const).map((level) => ({ key: level, label: humanize(level), count: data.signal_distribution[level] ?? 0 }));
   return (
     <Panel id="confidence" title="Confidence distribution" description="Two scores, kept apart: how far to trust the sources, and what they said." className="fx-rise" style={stagger(index)}>
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
         {[
           { title: "Source confidence", rows: source },
           { title: "Candidate signal", rows: signal },
         ].map(({ title, rows }) => (
           <figure key={title}>
             <figcaption className="mb-2 text-xs font-medium text-muted-foreground">{title}</figcaption>
-            <ChartContainer config={countConfig} className="aspect-auto h-44 w-full" role="img" aria-label={`Bar chart of ${title.toLowerCase()}`}>
+            <ChartContainer config={countConfig} className="aspect-auto h-44 w-full lg:h-32" role="img" aria-label={`Bar chart of ${title.toLowerCase()}`}>
               <BarChart data={rows} margin={{ top: 8, right: 16 }}>
                 <CartesianGrid vertical={false} />
                 <XAxis dataKey="label" tickLine={false} axisLine={false} interval={0} tick={{ fontSize: 11 }} />

@@ -275,14 +275,74 @@
   to { transform: translateX(100%); }
 }
 
+/* Pointer lean for KPI cards; TiltCard writes --rx/--ry. */
+.fx-tilt {
+  transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: transform 220ms var(--ease-out-expo), box-shadow 220ms ease;
+  will-change: transform;
+}
+.fx-tilt:hover {
+  box-shadow: var(--shadow-raised);
+}
+
+/* Border beam: a short teal arc that travels around the card edge. */
+@property --beam-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+.fx-beam {
+  position: relative;
+  isolation: isolate;
+}
+.fx-beam::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  border-radius: inherit;
+  padding: 1px;
+  background: conic-gradient(from var(--beam-angle), transparent 0 72%, color-mix(in oklch, var(--teal) 80%, transparent) 86%, transparent 96%);
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: fx-beam 7s linear infinite;
+  pointer-events: none;
+}
+@keyframes fx-beam {
+  to { --beam-angle: 360deg; }
+}
+
+/* A small "live" dot with a soft expanding ring. */
+.fx-live-dot {
+  position: relative;
+}
+.fx-live-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: inherit;
+  animation: fx-ping 1.8s var(--ease-out-expo) infinite;
+}
+@keyframes fx-ping {
+  from { transform: scale(1); opacity: 0.6; }
+  to { transform: scale(2.6); opacity: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fx-aurora,
   .fx-page,
   .fx-rise,
-  .fx-shimmer::after {
+  .fx-shimmer::after,
+  .fx-beam::before,
+  .fx-live-dot::after {
     animation: none;
   }
-  .fx-shimmer::after {
+  .fx-shimmer::after,
+  .fx-live-dot::after {
     display: none;
+  }
+  .fx-tilt {
+    transform: none;
+    transition: none;
   }
 }

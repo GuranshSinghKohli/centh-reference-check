@@ -4,6 +4,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   // Next allows one dev server per build folder; e2e uses its own so it can run beside `npm run dev`.
   distDir: process.env.NEXT_DIST_DIR || ".next",
+  devIndicators: false,
   turbopack: {
     rules: {
       "*.css": {
