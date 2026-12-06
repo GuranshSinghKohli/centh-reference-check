@@ -20,8 +20,27 @@ SCORE_WORDS = ("recommend", "confidence", "signal")
 QUOTE_MATCH = 0.8
 
 
+FILLERS = {"um", "umm", "uh", "uhh", "uhm", "erm", "er", "ah", "hmm", "mm", "mhm"}
+NUMBER_WORDS = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10"}
+
+
 def _quote_words(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9']+", text.lower())
+    """Words compared for quote matching: case, punctuation, apostrophes and fillers dropped; the transcriber's
+    "20 24" read as 2024, spelled-out letters ("c h r i s") as one word, and "two" the same as "2"."""
+    words = [NUMBER_WORDS.get(word, word) for word in re.findall(r"[a-z0-9]+", text.lower().replace("'", "").replace("’", "")) if word not in FILLERS]
+    merged: list[str] = []
+    letters: list[str] = []
+    for word in words + [""]:
+        if len(word) == 1 and word.isalpha():
+            letters.append(word)
+            continue
+        merged.extend(["".join(letters)] if len(letters) >= 3 else letters)
+        letters = []
+        if word and merged and len(word) == 2 and word.isdigit() and merged[-1] in {"19", "20"}:
+            merged[-1] += word
+        elif word:
+            merged.append(word)
+    return merged
 
 
 def locate_quote(quote: str | None, transcript: list[dict]) -> str | None:
@@ -30,28 +49,41 @@ def locate_quote(quote: str | None, transcript: list[dict]) -> str | None:
     The model often tidies the transcriber's garble or joins two lines, so a quote counts when most of its words
     appear in order in one to three consecutive lines the reference spoke.
     """
+    text, ratio = quote_match(quote, transcript)
+    return text if text is not None and ratio >= QUOTE_MATCH else None
+
+
+def quote_match(quote: str | None, transcript: list[dict]) -> tuple[str | None, float]:
+    """The first window of reference lines that carries the quote, or the closest one, with the share of quote words matched."""
     if not quote or not quote.strip() or quote.strip() == "[redacted]":
-        return None
+        return None, 0.0
     blob = "\n".join((line.get("text") or "") for line in transcript).lower()
-    if quote.strip().lower() in blob:
-        return quote.strip()
     wanted = _quote_words(quote)
+    normalized = " ".join(wanted)
+    if quote.strip().lower() in blob or (
+        normalized and any(f" {normalized} " in f" {' '.join(_quote_words(line.get('text') or ''))} " for line in transcript)
+    ):
+        return quote.strip(), 1.0
     if len(wanted) < 4:
-        return None
+        return None, 0.0
     runs: list[list[str]] = [[]]
     for line in transcript:
         if line.get("speaker") == "reference" and (line.get("text") or "").strip():
             runs[-1].append(line["text"].strip())
         elif runs[-1]:
             runs.append([])
+    best: tuple[str | None, float] = (None, 0.0)
     for size in (1, 2, 3):
         for run in runs:
             for start in range(len(run) - size + 1):
                 text = " ".join(run[start : start + size])
                 blocks = SequenceMatcher(None, wanted, _quote_words(text), autojunk=False).get_matching_blocks()
-                if sum(block.size for block in blocks) >= QUOTE_MATCH * len(wanted):
-                    return text
-    return None
+                ratio = sum(block.size for block in blocks) / len(wanted)
+                if ratio >= QUOTE_MATCH:
+                    return text, ratio
+                if ratio > best[1]:
+                    best = (text, ratio)
+    return best
 
 
 def quote_in_transcript(quote: str | None, transcript: list[dict]) -> bool:

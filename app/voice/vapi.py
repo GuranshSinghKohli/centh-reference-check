@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
+from pathlib import Path
 
 import httpx
 
@@ -14,6 +16,37 @@ from app.urls import vapi_webhook_url
 from app.voice.prompt import Resume, build_assistant_prompt, first_message
 
 VAPI_CALL_URL = "https://api.vapi.ai/call"
+CALL_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+
+
+def payloads_dir() -> Path:
+    """Where VAPI_CAPTURE_PAYLOADS=1 keeps raw webhook payloads (git-ignored, they hold unredacted transcripts)."""
+    return Path(os.getenv("VAPI_PAYLOADS_DIR") or Path("data") / "vapi_payloads")
+
+
+def original_transcript(call_id: str | None) -> tuple[list[dict], str] | None:
+    """The transcript exactly as Vapi delivered it, before redaction: a captured payload, else the Vapi API."""
+    if not call_id or not CALL_ID.fullmatch(call_id):
+        return None
+    folder = payloads_dir()
+    if folder.is_dir():
+        for path in sorted(folder.glob("*-end-of-call-report.json"), reverse=True):
+            raw = path.read_text()
+            if call_id not in raw:
+                continue
+            parsed = parse_end_of_call(json.loads(raw))
+            if parsed and parsed["vapi_call_id"] == call_id and parsed["transcript"]:
+                return parsed["transcript"], "captured end-of-call payload"
+    if not os.getenv("VAPI_API_KEY") or os.getenv("MESSAGING_MODE") != "live":
+        return None
+    try:
+        response = httpx.get(f"{VAPI_CALL_URL}/{call_id}", headers={"Authorization": f"Bearer {os.environ['VAPI_API_KEY']}"}, timeout=10)
+        response.raise_for_status()
+        call = response.json()
+    except Exception:
+        return None
+    parsed = parse_end_of_call({"message": {"type": "end-of-call-report", "call": {"id": call_id}, "artifact": call.get("artifact") or {}, "messages": call.get("messages") or []}})
+    return (parsed["transcript"], "Vapi API") if parsed and parsed["transcript"] else None
 
 NO_ANSWER_REASONS = {
     "customer-did-not-answer",

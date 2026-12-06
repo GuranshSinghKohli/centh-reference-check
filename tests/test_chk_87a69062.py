@@ -14,7 +14,7 @@ from sqlmodel import select
 from app import llm
 from app.db import get_session
 from app.main import app
-from app.models import AtsOutbox, CallAttempt, Check, Event, Message, Reference
+from app.models import AtsOutbox, CallAttempt, Check, Event, Message, Reference, ReferenceAssessment
 from app.scenarios import LIVE_DF033AE4_REPLY
 from app.scoring import score_breakdown
 from app.workflow import handle_candidate_message, handle_reference_message, handle_vapi_event, import_workbook, start_call, start_check
@@ -287,6 +287,123 @@ def test_rescore_needs_the_model(live, monkeypatch):
     response = TestClient(app).post(f"/api/checks/{check_id}/rescore")
     assert response.status_code == 409
     assert response.json()["detail"] == "Not re-scored: extraction needs OPENAI_API_KEY"
+
+
+# ---- Re-score against the check as it is really stored ----
+
+# The live calls' Vapi ids, and Dana's transcript exactly as call_attempts.transcript holds it: the guardrail of the day
+# redacted her whole examples answer (a pregnant patient), so her examples cannot be found in what was stored.
+VAPI_IDS = {"chris": "01a24cda-1ad8-7444-8d0b-f6a5030af341", "dana": "01a24cdd-fec1-7001-8b2c-64425723a07b"}
+DANA_STORED = json.loads((FIXTURES / "chk_87a69062_dana_stored.json").read_text())
+
+
+def _as_stored(session, check_id: str) -> dict[str, Reference]:
+    refs = {ref.name: ref for ref in session.exec(select(Reference).where(Reference.check_id == check_id)).all()}
+    for name, full in NAMES.items():
+        attempt = session.exec(select(CallAttempt).where(CallAttempt.ref_id == refs[full].ref_id, CallAttempt.status == "completed")).one()
+        attempt.vapi_call_id = VAPI_IDS[name]
+        if name == "dana":
+            attempt.transcript = DANA_STORED
+        session.add(attempt)
+    session.commit()
+    return refs
+
+
+def _capture(folder: Path) -> None:
+    for name, call_id in VAPI_IDS.items():
+        (folder / f"2026120619{name}-end-of-call-report.json").write_text(json.dumps(_report(call_id, CALLS[name])))
+
+
+@pytest.fixture
+def extractions(monkeypatch):
+    seen: list[list[dict]] = []
+
+    def extract(transcript, ids):
+        seen.append(transcript)
+        return _extract(_who(transcript))
+
+    return seen, extract
+
+
+def test_the_stored_transcript_is_the_scrubbed_one_not_the_fixture():
+    assert [line["text"] for line in DANA_STORED if line["t_seconds"] == 110.84] == ["[redacted]"]
+    assert [line for line in DANA_STORED if line["t_seconds"] != 110.84] == [line for line in CALLS["dana"] if line["t_seconds"] != 110.84]
+
+
+def test_rescore_reads_the_original_vapi_transcript_and_reruns_extraction(live, extractions, monkeypatch, tmp_path):
+    seen, extract = extractions
+    check_id = live()
+    with get_session() as session:
+        dana_id = _as_stored(session, check_id)["Dana Cole"].ref_id
+    _capture(tmp_path)
+    monkeypatch.setenv("VAPI_PAYLOADS_DIR", str(tmp_path))
+    monkeypatch.setattr(llm, "extract_interview_llm", extract)
+
+    for _ in range(2):
+        assert TestClient(app).post(f"/api/checks/{check_id}/rescore").status_code == 200
+
+    assert len(seen) == 4, "every re-score runs extraction again for each reference"
+    dana_read = next(t for t in seen if _who(t) == "dana")
+    assert [line["text"] for line in dana_read if line["t_seconds"] == 110.84] == [line["text"] for line in CALLS["dana"] if line["t_seconds"] == 110.84]
+    with get_session() as session:
+        check = session.get(Check, check_id)
+        assert _points(check, "Dana Cole", "examples") == "15/15"
+        assert _row(check, "Chris Hale")["name_status"] == "confirmed"
+        event = session.exec(select(Event).where(Event.check_id == check_id, Event.type == "rescored_by_operator").order_by(Event.id.desc())).first()
+        assert set(event.payload["transcripts"].values()) == {"original Vapi transcript (captured end-of-call payload)"}
+        stored = session.exec(select(CallAttempt).where(CallAttempt.ref_id == dana_id, CallAttempt.status == "completed")).one().transcript
+        assert "[redacted]" not in [line["text"] for line in stored], "today's guardrail keeps a patient's condition"
+
+
+def test_without_the_original_the_rescore_reads_the_stored_transcript_and_says_so(live, extractions, monkeypatch, tmp_path):
+    seen, extract = extractions
+    check_id = live()
+    with get_session() as session:
+        _as_stored(session, check_id)
+    monkeypatch.setenv("VAPI_PAYLOADS_DIR", str(tmp_path))
+    monkeypatch.setattr(llm, "extract_interview_llm", extract)
+    assert TestClient(app).post(f"/api/checks/{check_id}/rescore").status_code == 200
+    with get_session() as session:
+        check = session.get(Check, check_id)
+        assert _points(check, "Dana Cole", "examples") == "0/15"
+        event = session.exec(select(Event).where(Event.check_id == check_id, Event.type == "rescored_by_operator")).one()
+        assert set(event.payload["transcripts"].values()) == {"stored transcript (scrubbed when the call ended)"}
+
+
+def test_a_failed_rescore_keeps_nothing_half_done_but_leaves_a_trace(live, monkeypatch):
+    check_id = live()
+    with get_session() as session:
+        assessments = len(session.exec(select(ReferenceAssessment)).all())
+
+    def broken(transcript, ids):
+        raise llm.LLMError("APITimeoutError: Request timed out.")
+
+    monkeypatch.setattr(llm, "extract_interview_llm", broken)
+    response = TestClient(app).post(f"/api/checks/{check_id}/rescore")
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Not re-scored: extraction failed (APITimeoutError: Request timed out.)"
+    with get_session() as session:
+        assert len(session.exec(select(ReferenceAssessment)).all()) == assessments
+        failed = session.exec(select(Event).where(Event.check_id == check_id, Event.type == "rescore_failed")).all()
+        assert [event.payload["error"] for event in failed] == [response.json()["detail"]]
+
+
+@pytest.mark.parametrize("quote", [
+    "In the past 2025, a patient went into rapid response.",
+    "in the past twenty 25 a patient went into rapid response",
+    "Um, Elena spotted it early, called the team, and stayed calm the whole time",
+    "IN THE PAST 20 25 A PATIENT WENT INTO RAPID RESPONSE",
+])
+def test_quotes_match_through_case_punctuation_fillers_and_transcriber_spacing(quote):
+    from app.report import locate_quote
+
+    assert locate_quote(quote, CALLS["chris"]) is not None
+
+
+def test_a_quote_nobody_said_is_still_dropped():
+    from app.report import locate_quote
+
+    assert locate_quote("She caught a wrong dose for a kidney patient before it was given", CALLS["chris"]) is None
 
 
 def test_the_desk_offers_rescore_on_a_finished_check(live):

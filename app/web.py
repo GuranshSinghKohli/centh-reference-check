@@ -25,6 +25,7 @@ from app.models import CallAttempt, Candidate, Check, Event, Message, Reference,
 from app.samples import sample_reply
 from app.scheduling import within_window, zone
 from app.states import TERMINAL
+from app.voice.vapi import payloads_dir
 from app.workflow import (
     call_again,
     call_again_notice,
@@ -436,7 +437,7 @@ async def vapi_webhook(request: Request, background: BackgroundTasks):
 
 def _capture_vapi_payload(payload: dict) -> None:
     """Raw payloads include the transcript, so they stay in data/, which git ignores."""
-    folder = Path("data") / "vapi_payloads"
+    folder = payloads_dir()
     folder.mkdir(parents=True, exist_ok=True)
     kind = str(((payload.get("message") or {}).get("type")) or "unknown").replace("/", "-")
     (folder / f"{now().strftime('%Y%m%dT%H%M%S%f')}-{kind}.json").write_text(json.dumps(payload, indent=2))

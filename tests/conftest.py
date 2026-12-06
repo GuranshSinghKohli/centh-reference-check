@@ -18,6 +18,7 @@ os.environ["TEST_PHONE"] = "+15555550199"
 os.environ["TEST_EMAIL"] = "refcheck-test@example.com"
 os.environ["OPENAI_API_KEY"] = ""
 os.environ["VAPI_CAPTURE_PAYLOADS"] = "0"
+os.environ["VAPI_PAYLOADS_DIR"] = tempfile.mkdtemp(prefix="vapi-payloads-")
 os.environ["RETRY_DELAY_SECONDS"] = ""
 os.environ["DEMO_IGNORE_CALL_WINDOW"] = "0"
 os.environ["SPOKEN_COMPANY_NAME"] = ""

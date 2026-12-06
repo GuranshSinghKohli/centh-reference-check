@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import calendar
+import logging
 import os
 import re
 import uuid
@@ -46,8 +47,9 @@ from app.voice.prompt import spoken_company_name
 from app.voice.spelling import verify_identity
 from app.voice.progress import answered_questions, progress_across_calls, question_texts
 from app.voice.prompt import Resume
-from app.voice.vapi import VapiError, parse_end_of_call, place_call, wrong_person
+from app.voice.vapi import VapiError, original_transcript, parse_end_of_call, place_call, wrong_person
 
+log = logging.getLogger("uvicorn.error")
 ROOT = Path(__file__).resolve().parent.parent
 WORKBOOK = ROOT / "data" / "candidate-export.xlsx"
 CHECK_CODE = re.compile(r"check:(CHK-[0-9A-F]+)", re.I)
@@ -1351,9 +1353,43 @@ def rescore_check(session: Session, check_id: str) -> dict:
         raise ValueError(f"Not re-scored: the check is {check.state.replace('_', ' ')}")
     if not os.getenv("OPENAI_API_KEY"):
         raise ValueError("Not re-scored: extraction needs OPENAI_API_KEY")
+    try:
+        return _rescore(session, check, extract_interview_llm, LLMError)
+    except Exception as exc:
+        # Nothing half-scored is kept, but the failure is: an operator must be able to see why nothing changed.
+        session.rollback()
+        detail = str(exc) if isinstance(exc, ValueError) else f"Not re-scored: {type(exc).__name__}: {exc}"
+        log.warning("Re-score of %s failed: %s", check_id, detail)
+        record_event(session, check_id, "rescore_failed", {"error": detail[:300]})
+        session.commit()
+        raise ValueError(detail[:300]) from exc
+
+
+def rescore_transcript(session: Session, ref: Reference) -> tuple[list[dict], str]:
+    """What a re-score reads: Vapi's original transcript, as the live path did, when every call's original can still be
+    found; otherwise the stored transcript, which was scrubbed by the guardrail as it was when the call ended."""
+    rows = session.exec(
+        select(CallAttempt).where(CallAttempt.ref_id == ref.ref_id, CallAttempt.status.in_(["interrupted", "completed"])).order_by(CallAttempt.id)
+    ).all()
+    completed = [row for row in rows if row.status == "completed"]
+    last = completed[-1]
+    # Already the whole interview: a call that finished an interrupted one stored both calls joined.
+    stored = (last.transcript or [], "stored transcript (scrubbed when the call ended)")
+    originals, origins = [], set()
+    for row in [row for row in rows if row.status == "interrupted" and row.id < last.id] + [last]:
+        found = original_transcript(row.vapi_call_id)
+        if found is None:
+            return stored
+        originals.append(found[0])
+        origins.add(found[1])
+    return _joined(originals), f"original Vapi transcript ({', '.join(sorted(origins))})"
+
+
+def _rescore(session: Session, check: Check, extract_interview_llm, LLMError) -> dict:
     config = load_client(check.client_id)
     candidate = _require_candidate(session, check.candidate_id)
     scored = []
+    origins = {}
     for ref in _refs(session, check.check_id):
         attempts = session.exec(
             select(CallAttempt).where(CallAttempt.ref_id == ref.ref_id, CallAttempt.status == "completed").order_by(CallAttempt.id)
@@ -1361,12 +1397,10 @@ def rescore_check(session: Session, check_id: str) -> dict:
         if ref.status != "completed" or not attempts or not attempts[-1].transcript:
             continue
         attempt = attempts[-1]
-        # Already the whole interview: a call that finished an interrupted one stored both calls joined.
-        transcript = attempt.transcript
+        transcript, origins[ref.ref_id] = rescore_transcript(session, ref)
         try:
             extract = extract_interview_llm(transcript, [question.id for question in config.questions])
         except LLMError as exc:
-            record_event(session, check.check_id, "llm_fallback", {"task": "rescore", "error": str(exc), "attempt_id": attempt.id})
             raise ValueError(f"Not re-scored: extraction failed ({exc})") from exc
         _score_call(session, check, ref, config, candidate, attempt, extract, transcript, rescoring=True)
         scored.append(ref)
@@ -1386,9 +1420,10 @@ def rescore_check(session: Session, check_id: str) -> dict:
         session,
         check.check_id,
         "rescored_by_operator",
-        {"references": [ref.ref_id for ref in scored], "before": before, "after": after},
+        {"references": [ref.ref_id for ref in scored], "before": before, "after": after, "transcripts": origins},
     )
     session.commit()
+    log.info("Re-scored %s: %s", check.check_id, after)
     return after
 
 
