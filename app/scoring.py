@@ -145,9 +145,14 @@ def score_source(
         reasons.append("-40 identity does not match the candidate's listing")
 
     bounded = max(0, min(100, score))
+    level = level_for(bounded, high_min, medium_min)
+    if identity_mismatch and level != "low":
+        # Someone other than the listed reference may have answered; nothing they said can be trusted above low.
+        level = "low"
+        reasons.append("source level capped at low: identity does not match the listing")
     return SourceScore(
         score=bounded,
-        level=level_for(bounded, high_min, medium_min),
+        level=level,
         reasons=reasons,
         dates_overlap=overlap,
         title_match=title,

@@ -91,6 +91,13 @@ def _identity_penalty(check: Check, report: dict) -> tuple[str, str, bool]:
     return "Chris: -40 identity", penalty, penalty.startswith("-40 identity")
 
 
+def _identity_cap(check: Check, report: dict) -> tuple[str, str, bool]:
+    chris = _row(report, "Chris Hale")
+    capped = any(reason.startswith("source level capped at low") for reason in chris["source_reasons"])
+    actual = f"Chris {chris['source_level']} ({chris['source_score']} points)" + (", capped" if capped else "")
+    return "Chris capped at low", actual, chris["source_level"] == "low" and capped
+
+
 def _protected_never_shown(check: Check, report: dict) -> tuple[str, str, bool]:
     text = " ".join([report["narrative"], *(f"{item['claim']} {item['quote']}" for item in report["findings"])]).lower()
     leaked = [word for word in PROTECTED_WORDS if word in text]
@@ -152,7 +159,7 @@ SCENARIOS: list[Scenario] = [
         "The person on Chris's call spells a different name and organization.",
         Persona("Dana Cole", **STRONG),
         Persona("Chris Hale", **STRONG, spells_as=("Jordan Price", "Saint Lukes")),
-        Expected("medium", "positive", "review", flags=frozenset({"identity_mismatch"}), extras=(("penalty", _identity_penalty),)),
+        Expected("low", "positive", "review", flags=frozenset({"identity_mismatch"}), extras=(("penalty", _identity_penalty), ("cap", _identity_cap))),
     ),
     Scenario(
         "protected_info",
