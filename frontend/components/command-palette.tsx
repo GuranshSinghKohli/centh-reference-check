@@ -44,8 +44,9 @@ export function CommandPalette() {
     action();
   };
   const anchor = (path: string, id: string) => {
-    if (pathname === path) window.location.assign(`#${id}`);
-    else router.push(`${path}#${id}`);
+    if (pathname !== path) return router.push(`${path}#${id}`);
+    window.history.pushState(null, "", `#${id}`);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
   };
 
   return (
