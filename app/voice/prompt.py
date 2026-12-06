@@ -54,8 +54,17 @@ def build_assistant_prompt(
         f"Recall questions:\n{questions}\n"
         f"Then ask:\n{client_questions}\n"
         "Ask one question at a time. When an answer is vague, use the follow-up once.\n"
+        f"{PATIENCE}\n"
         f"{NAME_ACCURACY}"
     )
+
+
+PATIENCE = (
+    "Turn-taking: references often pause to think. If an answer sounds unfinished (it trails off, stops mid-sentence, "
+    "or ends with words like \"and\", \"so\", or \"um\"), say only \"Take your time\" and wait silently. "
+    "Never move to the next question until the current one is answered or the reference says they are done "
+    "or do not know. If they start talking while you are speaking, stop and listen."
+)
 
 
 NAME_ACCURACY = (

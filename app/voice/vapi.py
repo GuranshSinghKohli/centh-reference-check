@@ -67,6 +67,8 @@ def build_call_payload(
             },
             "transcriber": transcriber_config(transcriber_hints or []),
             "voicemailDetection": voicemail_detection(),
+            "startSpeakingPlan": start_speaking_plan(),
+            "stopSpeakingPlan": stop_speaking_plan(),
             "server": {"url": vapi_webhook_url(), "secret": os.environ["VAPI_WEBHOOK_SECRET"]},
             "serverMessages": ["end-of-call-report"],
             "endCallFunctionEnabled": True,
@@ -134,6 +136,44 @@ def call_outcome(ended_reason: str, transcript: list[dict]) -> str:
     if all(VOICEMAIL_GREETING.search(text) for text in heard):
         return "voicemail"
     return "completed"
+
+
+# JavaScript regex (Vapi evaluates it with RegExp.test): speech that ends in a word or comma, not ". ? !" or a digit.
+UNFINISHED_SPEECH = r"[A-Za-z,]\s*$"
+
+
+def _seconds(name: str, default: float) -> float:
+    try:
+        value = float(os.getenv(name, "").strip())
+    except ValueError:
+        return default
+    return value if value >= 0 else default
+
+
+def start_speaking_plan() -> dict:
+    """Patient turn-taking: references pause mid-answer, and cutting them off loses the example we need."""
+    no_punctuation = _seconds("VAPI_NO_PUNCTUATION_WAIT_SECONDS", 3.0)
+    plan = {
+        "waitSeconds": _seconds("VAPI_WAIT_SECONDS", 2.0),
+        "transcriptionEndpointingPlan": {
+            "onPunctuationSeconds": 0.5,
+            "onNoPunctuationSeconds": no_punctuation,
+            "onNumberSeconds": 1.0,
+        },
+        # Custom rules outrank smart endpointing, so the no-punctuation wait holds even with LiveKit on.
+        "customEndpointingRules": [{"type": "customer", "regex": UNFINISHED_SPEECH, "timeoutSeconds": no_punctuation}],
+    }
+    smart = (os.getenv("VAPI_SMART_ENDPOINTING") or "livekit").strip().lower()
+    if smart == "livekit":
+        plan["smartEndpointingPlan"] = {"provider": "livekit", "waitFunction": os.getenv("VAPI_LIVEKIT_WAIT_FUNCTION") or "200 + 8000 * x"}
+    elif smart == "vapi":
+        plan["smartEndpointingPlan"] = {"provider": "vapi"}
+    return plan
+
+
+def stop_speaking_plan() -> dict:
+    """Stop talking as soon as the reference starts; 'okay' and 'mm-hmm' never interrupt (Vapi's defaults)."""
+    return {"numWords": 0, "voiceSeconds": 0.2, "backoffSeconds": 1.0}
 
 
 def voicemail_detection() -> dict | str:
