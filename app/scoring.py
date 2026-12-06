@@ -23,6 +23,12 @@ class SourceScore:
     achievable: int = MAX_POINTS
 
 
+def percent_of_achievable(score: int, achievable: int | None) -> int:
+    """Rows scored before achievable points were stored count out of the full 100."""
+    total = achievable or MAX_POINTS
+    return round(max(0, score) * 100 / total)
+
+
 def level_for(score: int, high_min: int = 70, medium_min: int = 40) -> str:
     bounded = max(0, min(100, score))
     if bounded >= high_min:

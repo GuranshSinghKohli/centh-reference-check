@@ -141,6 +141,7 @@ class ReferenceAssessment(SQLModel, table=True):
     ref_id: str = Field(index=True)
     call_attempt_id: Optional[int] = None
     source_score: int = 0
+    source_achievable: Optional[int] = None
     source_level: str = "low"
     source_reasons: list = Field(default_factory=list, sa_column=Column(JSON))
     candidate_signal: str = "mixed"

@@ -300,6 +300,40 @@ def test_narrative_prompt_asks_for_at_most_five_factual_sentences():
     assert "at most five" in source and "full name" in source
 
 
+# ---- 5d. Source score as a percentage of achievable points ----
+
+
+def test_percent_of_achievable_points():
+    from app.scoring import percent_of_achievable
+
+    assert percent_of_achievable(70, 85) == 82
+    assert percent_of_achievable(100, 100) == 100
+    assert percent_of_achievable(0, 85) == 0
+    assert percent_of_achievable(50, None) == 50
+
+
+def test_desk_and_report_show_source_score_as_percent_of_achievable(live_call, monkeypatch):
+    from app.models import ReferenceAssessment
+    from app.workflow import _assemble_report
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(llm, "extract_references_llm", lambda body: _as_the_live_model_read_it())
+    extract = llm.InterviewExtract(relationship_confirmed=True, supervisor_confirmed=True, recalled_title="staff RN", recalled_from="March 2024", recalled_to="October 2025")
+    with get_session() as session:
+        check, (chris, dana) = _refs(session, reply=LIVE_REPLY)
+        live_call(session, dana, [("bot", "What was her title?"), ("user", "She was a staff RN.")], extract)
+        assessment = session.exec(select(ReferenceAssessment).where(ReferenceAssessment.ref_id == dana.ref_id)).one()
+        assert assessment.source_achievable == 85
+        percent = round(assessment.source_score * 100 / 85)
+        refs = session.exec(select(Reference).where(Reference.check_id == check.check_id)).all()
+        row = next(row for row in _assemble_report(session, check, SUNRISE, refs)["references"] if row["name"] == "Dana Cole")
+        assert (row["source_achievable"], row["source_percent"]) == (85, percent)
+        check_id, score = check.check_id, assessment.source_score
+    html = TestClient(app).get(f"/checks/{check_id}").text
+    assert f"{score}/100" in html
+    assert f"{percent}% of {85} achievable" in html
+
+
 # ---- 3. Title rule compares the recalled title with the candidate's own claim ----
 
 

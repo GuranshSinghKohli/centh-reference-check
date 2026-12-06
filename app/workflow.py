@@ -36,7 +36,7 @@ from app.names import mask_names
 from app.report import draft_narrative, keep_findings, quote_in_transcript, recommendation_reasons
 from app.samples import sample_reply
 from app.scheduling import demo_ignores_call_window, next_window_open, slot_for_reply, within_call_hours, within_window, zone
-from app.scoring import rollup, score_signal, score_source
+from app.scoring import percent_of_achievable, rollup, score_signal, score_source
 from app.states import TERMINAL, open_check, record_event, transition
 from app.voice.simulate import build as build_simulation
 from app.voice.prompt import spoken_company_name
@@ -1076,6 +1076,7 @@ def _finalize(
         ref_id=ref.ref_id,
         call_attempt_id=attempt.id,
         source_score=source.score,
+        source_achievable=source.achievable,
         source_level=source.level,
         source_reasons=source.reasons,
         candidate_signal=signal,
@@ -1175,6 +1176,8 @@ def _assemble_report(session: Session, check: Check, config: ClientConfig, refs:
                 "organization": identity["organization"]["value"],
                 "organization_status": identity["organization"]["status"],
                 "source_score": assessment.source_score,
+                "source_achievable": assessment.source_achievable or 100,
+                "source_percent": percent_of_achievable(assessment.source_score, assessment.source_achievable),
                 "source_level": assessment.source_level,
                 "source_reasons": assessment.source_reasons,
                 "candidate_signal": assessment.candidate_signal,

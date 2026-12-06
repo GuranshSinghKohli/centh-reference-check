@@ -18,6 +18,7 @@ from app.channels.sms import messaging_mode, test_phone
 from app.client_config import list_clients, load_client
 from app.clock import as_utc, now
 from app.display import display_transcript
+from app.scoring import percent_of_achievable
 from app.db import get_session
 from app.metrics import average_seconds, current_stage_seconds, stage_spans
 from app.models import CallAttempt, Candidate, Check, Event, Message, Reference, ReferenceAssessment
@@ -118,6 +119,7 @@ templates.env.filters["duration"] = _duration
 templates.env.filters["clock"] = _clock
 templates.env.globals["pipeline"] = PIPELINE
 templates.env.globals["test_phone"] = test_phone
+templates.env.globals["percent_of_achievable"] = percent_of_achievable
 
 
 def _checks(session) -> list[dict]:

@@ -86,7 +86,7 @@
               <h3 class="font-medium">{{ ref.name }}</h3>
               <p class="text-sm text-mute">{% if ref.reference_title %}{{ ref.reference_title }} · {% endif %}{{ ref.relationship or "relationship not stated" }}{% if ref.is_supervisor and ref.relationship != "supervisor" %} · supervisor{% endif %} · {{ ref.organization or "no organization" }}{% if ref.unit %} · {{ ref.unit }}{% endif %}</p>
             </div>
-            <p class="text-sm">{{ ref.status }}{% if assessment %} · {{ assessment.source_score }}/100 {{ assessment.source_level }} · {{ assessment.candidate_signal }}{% endif %}</p>
+            <p class="text-sm">{{ ref.status }}{% if assessment %} · {{ assessment.source_score }}/100 <span class="text-mute">({{ percent_of_achievable(assessment.source_score, assessment.source_achievable) }}% of {{ assessment.source_achievable or 100 }} achievable)</span> {{ assessment.source_level }} · {{ assessment.candidate_signal }}{% endif %}</p>
           </div>
           <p class="mt-2 text-sm">Candidate's claimed title {{ ref.claimed_title or "none given" }}, {{ ref.claimed_from or "?" }} to {{ ref.claimed_to or "?" }}. Phone {{ ref.phone or "—" }}. Email {{ ref.email or "—" }}.</p>
           {% set ring = rings.get(ref.ref_id) %}
