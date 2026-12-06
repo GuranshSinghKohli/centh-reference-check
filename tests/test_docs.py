@@ -69,9 +69,52 @@ def test_readme_lists_each_live_testing_lesson_with_its_fix(lesson):
     assert "Fix:" in line
 
 
-@pytest.mark.parametrize("name", ["README.md"])
+@pytest.mark.parametrize("name", ["README.md", "DEMO.md"])
 def test_docs_name_env_vars_but_carry_no_secret_values(name):
     text = (ROOT / name).read_text()
     for shape in SECRET_SHAPES:
         assert not re.search(shape, text), shape
     assert not re.search(r"(API_KEY|AUTH_TOKEN|WEBHOOK_SECRET)=\S", text)
+
+
+DEMO = (ROOT / "DEMO.md").read_text() if (ROOT / "DEMO.md").exists() else ""
+
+
+@pytest.mark.parametrize(
+    "item",
+    ["ngrok", "doctor", "Vapi has credits", "Clear inbox", "Close the `.env` tab", "Do Not Disturb", "reset_live_demo.py --yes"],
+)
+def test_demo_checklist_covers_each_item(item):
+    assert item in _section(DEMO, "Pre-demo checklist")
+
+
+def test_demo_script_segments_run_in_order_within_fifteen_minutes():
+    starts = re.findall(r"^### (\d+):(\d\d)–(\d+):(\d\d) · (.+)$", DEMO, re.M)
+    names = [name for *_, name in starts]
+    assert names == [
+        "Intro and architecture",
+        "Data quirks (Candidates page)",
+        "Live run",
+        "Failure case: an interrupted call that resumes",
+        "Second client",
+        "Non-obvious decisions",
+        "Lessons from live testing",
+        "Known gaps",
+    ]
+    end = int(starts[-1][2]) * 60 + int(starts[-1][3])
+    assert 12 * 60 <= end <= 15 * 60
+
+
+def test_demo_reference_reply_uses_fresh_numbers_and_emails_and_lists_dana_last():
+    reply = [line.strip() for line in DEMO[DEMO.index("Reply with exactly this") :].split("```")[1].strip().splitlines()]
+    phones = [line.split(" | ")[6] for line in reply]
+    emails = [line.split(" | ")[7] for line in reply]
+    assert len(set(phones)) == 2 and len(set(emails)) == 2
+    assert not any(phone.endswith(("7001", "7101")) for phone in phones)
+    assert reply[-1].startswith("Dana Cole")
+
+
+def test_demo_fallback_never_writes_the_live_inbox():
+    fallback = _section(DEMO, "Fallback plan")
+    assert "MOCK_ATS_STORE=data/ats_updates.demo.json" in fallback and "--port 8011" in fallback
+    assert "python scripts/demo.py" in fallback and "MESSAGING_MODE=simulated" in fallback
