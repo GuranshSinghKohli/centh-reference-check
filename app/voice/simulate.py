@@ -11,6 +11,39 @@ def _line(t: float, speaker: str, text: str) -> dict:
 
 
 def build(scenario: str, candidate: Candidate, ref: Reference) -> tuple[InterviewExtract, list[dict]]:
+    extract, transcript = _build(scenario, candidate, ref)
+    if scenario == "failed":
+        return extract, transcript
+    return extract, _spelling_steps(ref, declines=scenario == "generic") + transcript
+
+
+def _spelled(value: str) -> str:
+    return ", ".join("-".join(letter.upper() for letter in word if letter.isalpha()) for word in value.split())
+
+
+def _spelling_steps(ref: Reference, declines: bool) -> list[dict]:
+    """Steps 2 and 3 of the call script, before the recall questions at two seconds."""
+    from app.voice.prompt import SPELL_ORGANIZATION, SPELL_REFERENCE_NAME
+
+    if declines:
+        return [_line(0.2, "agent", SPELL_REFERENCE_NAME), _line(0.5, "reference", "I'd rather not, if that's okay.")]
+    lines = [
+        _line(0.2, "agent", SPELL_REFERENCE_NAME),
+        _line(0.4, "reference", _spelled(ref.name).replace("-", " ")),
+        _line(0.6, "agent", f"So that's {_spelled(ref.name)}, correct?"),
+        _line(0.8, "reference", "Yes, correct."),
+    ]
+    if ref.organization:
+        lines += [
+            _line(1.0, "agent", SPELL_ORGANIZATION),
+            _line(1.2, "reference", _spelled(ref.organization).replace("-", " ")),
+            _line(1.4, "agent", f"So that's {_spelled(ref.organization)}, correct?"),
+            _line(1.6, "reference", "That's right."),
+        ]
+    return lines
+
+
+def _build(scenario: str, candidate: Candidate, ref: Reference) -> tuple[InterviewExtract, list[dict]]:
     name = candidate.first_name
     if scenario == "failed":
         return InterviewExtract(), [

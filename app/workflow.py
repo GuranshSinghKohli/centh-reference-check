@@ -36,6 +36,7 @@ from app.scheduling import demo_ignores_call_window, next_window_open, slot_for_
 from app.scoring import rollup, score_signal, score_source
 from app.states import TERMINAL, open_check, record_event, transition
 from app.voice.simulate import build as build_simulation
+from app.voice.spelling import verify_identity
 from app.voice.vapi import VapiError, parse_end_of_call, place_call
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -426,8 +427,9 @@ def _review_unscored_call(session: Session, check: Check, config: ClientConfig, 
     attempt.status = "completed"
     attempt.ended_reason = reason
     attempt.ended_at = now()
-    session.add(attempt)
     ref = _require_ref(session, attempt.ref_id)
+    attempt.structured_answers = {"identity": verify_identity(attempt.transcript, reference_name=ref.name, organization=ref.organization)}
+    session.add(attempt)
     if ref.status == "calling":
         ref.status = "completed"
         ref.window_override = None
@@ -978,6 +980,7 @@ def _finalize(
         "findings": kept,
         "name_spellings": [item.model_dump() for item in extract.name_spellings],
         "unconfirmed_names": [item.name for item in extract.name_spellings if not item.confirmed],
+        "identity": verify_identity(clean, reference_name=ref.name, organization=ref.organization),
         "source_score": source.score,
         "source_level": source.level,
     }

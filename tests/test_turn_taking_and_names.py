@@ -107,6 +107,186 @@ def test_candidate_name_is_never_spelled_only_said_and_confirmed():
     assert "Mercy" not in prompt
 
 
+# ---- 2. Names come from spelled letters or records, never from speech-to-text guesses ----
+
+
+@pytest.mark.parametrize(
+    "spoken, record, expected",
+    [
+        ("D A N A, C O L E.", "Dana Cole", "Dana Cole"),
+        ("D-A-N-A C-O-L-E", None, "Dana Cole"),
+        ("Sure. Dana, D as in David, A, N, A. Cole, C O L E.", "Dana Cole", "Dana Cole"),
+        ("d. a. n. a. space k. o. h. l.", None, "Dana Kohl"),
+        ("M C double L O Y", None, "Mclloy"),
+        ("M A R Y hyphen J A N E space O apostrophe B R I E N", None, "Mary-Jane O'Brien"),
+        ("D A N A K O H L", "Dana Cole", "Dana Kohl"),
+        ("M E R C Y G E N E R A L", "Mercy General", "Mercy General"),
+        ("S T space L U K E apostrophe S", None, "St Luke's"),
+        ("I'd rather not, sorry.", "Dana Cole", None),
+    ],
+)
+def test_letters_become_a_name_without_any_model(spoken, record, expected):
+    from app.voice.spelling import letters_to_name
+
+    assert letters_to_name(spoken, record) == expected
+
+
+def _line(t, speaker, text):
+    return {"t_seconds": float(t), "speaker": speaker, "text": text}
+
+
+def _call(name_turns, org_turns, extra=()):
+    lines = [
+        _line(0, "agent", "Hi Dana Cole, this is an AI assistant from Senth. Is now still a good time?"),
+        _line(3, "reference", "Yes, go ahead."),
+        _line(5, "agent", SPELL_NAME),
+        *name_turns,
+        _line(30, "agent", SPELL_ORG),
+        *org_turns,
+        _line(60, "agent", "When did you work together?"),
+        _line(63, "reference", "Donna Coal here, I worked with Elaina at Mercy Journal from 2024."),
+        *extra,
+    ]
+    return lines
+
+
+def test_spelled_and_confirmed_names_match_records():
+    from app.voice.spelling import verify_identity
+
+    transcript = _call(
+        [_line(8, "reference", "D A N A"), _line(10, "reference", "C O L E"), _line(14, "agent", "So that's D-A-N-A, C-O-L-E, correct?"), _line(17, "reference", "Yes, correct.")],
+        [_line(33, "reference", "M E R C Y, G E N E R A L."), _line(40, "agent", "So that's M-E-R-C-Y, G-E-N-E-R-A-L, correct?"), _line(43, "reference", "That's right.")],
+    )
+    identity = verify_identity(transcript, reference_name="Dana Cole", organization="Mercy General")
+    assert identity["reference_name"] == {"value": "Dana Cole", "spelled": "D-A-N-A C-O-L-E", "source": "spelled_matches_records", "status": "confirmed"}
+    assert identity["organization"]["value"] == "Mercy General"
+    assert identity["organization"]["status"] == "confirmed"
+
+
+def test_a_correction_after_the_read_back_wins():
+    from app.voice.spelling import verify_identity
+
+    transcript = _call(
+        [_line(8, "reference", "D A N A C O L L"), _line(14, "agent", "So that's D-A-N-A, C-O-L-L, correct?"), _line(17, "reference", "No, the last name is C O L E."),
+         _line(20, "agent", "So that's C-O-L-E, correct?"), _line(22, "reference", "Yes.")],
+        [],
+    )
+    identity = verify_identity(transcript, reference_name="Dana Cole", organization="Mercy General")
+    assert identity["reference_name"]["value"] == "Dana Cole"
+    assert identity["reference_name"]["status"] == "confirmed"
+
+
+@pytest.mark.parametrize("record, letters, expected", [("Dana Cole", "D A N A C O L E", "Dana Cole"), ("Dana Cole", "D A N A K O H L", "Dana Kohl")])
+def test_yes_followed_by_the_full_spelling_again_confirms_it(record, letters, expected):
+    from app.voice.spelling import verify_identity
+
+    transcript = [_line(0, "agent", SPELL_NAME), _line(3, "reference", letters), _line(6, "agent", "So that's it, correct?"), _line(9, "reference", f"Yes, that's {letters}.")]
+    item = verify_identity(transcript, reference_name=record, organization=None)["reference_name"]
+    assert (item["value"], item["status"]) == (expected, "confirmed")
+
+
+def test_a_spelling_that_differs_from_records_is_kept_and_needs_the_read_back():
+    from app.voice.spelling import verify_identity
+
+    confirmed = _call([_line(8, "reference", "D A N A, K O H L"), _line(14, "agent", "So that's D-A-N-A, K-O-H-L, correct?"), _line(17, "reference", "Yep.")], [])
+    silent = _call([_line(8, "reference", "D A N A, K O H L")], [])
+    assert verify_identity(confirmed, reference_name="Dana Cole", organization=None)["reference_name"] == {
+        "value": "Dana Kohl", "spelled": "D-A-N-A K-O-H-L", "source": "spelled", "status": "confirmed"}
+    assert verify_identity(silent, reference_name="Dana Cole", organization=None)["reference_name"]["status"] == "unconfirmed"
+
+
+def test_names_not_spelled_are_unconfirmed_and_never_taken_from_speech():
+    from app.voice.spelling import verify_identity
+
+    transcript = _call([_line(8, "reference", "I'd rather not.")], [_line(33, "reference", "Mercy Journal, you know it.")])
+    identity = verify_identity(transcript, reference_name="Dana Cole", organization="Mercy General")
+    assert identity["reference_name"] == {"value": "Dana Cole", "spelled": None, "source": "records", "status": "unconfirmed"}
+    assert identity["organization"] == {"value": "Mercy General", "spelled": None, "source": "records", "status": "unconfirmed"}
+    assert "Donna" not in str(identity) and "Journal" not in str(identity)
+
+
+def test_no_records_and_no_spelling_leaves_the_name_empty():
+    from app.voice.spelling import verify_identity
+
+    identity = verify_identity(_call([], []), reference_name="Dana Cole", organization=None)
+    assert identity["organization"] == {"value": None, "spelled": None, "source": None, "status": "unconfirmed"}
+
+
+# ---- Identity is stored with every call ----
+
+from sqlmodel import select  # noqa: E402
+
+from app.db import get_session  # noqa: E402
+from app.models import CallAttempt, Check, Reference  # noqa: E402
+from app.samples import sample_reply  # noqa: E402
+from app.workflow import handle_candidate_message, handle_reference_message, import_workbook, record_simulated_outcome  # noqa: E402
+
+
+def _refs(session):
+    import_workbook(session, "sunrise_staffing", only={"CAN-1001"})
+    check = session.exec(select(Check).where(Check.candidate_id == "CAN-1001")).one()
+    handle_candidate_message(session, check.check_id, sample_reply(SUNRISE, "CAN-1001"))
+    refs = session.exec(select(Reference).where(Reference.check_id == check.check_id).order_by(Reference.name)).all()
+    for ref in refs:
+        handle_reference_message(session, ref.ref_id, "I'm free now")
+    return refs
+
+
+def _identity(session, ref_id):
+    attempt = session.exec(select(CallAttempt).where(CallAttempt.ref_id == ref_id)).one()
+    return attempt.structured_answers["identity"]
+
+
+def test_simulated_call_with_spelling_stores_confirmed_identity():
+    with get_session() as session:
+        chris, dana = _refs(session)
+        record_simulated_outcome(session, dana.ref_id, "strong")
+        identity = _identity(session, dana.ref_id)
+        assert identity["reference_name"]["value"] == "Dana Cole"
+        assert identity["reference_name"]["status"] == "confirmed"
+        assert identity["organization"]["value"] == "Mercy General"
+        assert identity["organization"]["status"] == "confirmed"
+
+
+def test_reference_who_declines_to_spell_is_stored_unconfirmed():
+    with get_session() as session:
+        chris, dana = _refs(session)
+        record_simulated_outcome(session, dana.ref_id, "generic")
+        identity = _identity(session, dana.ref_id)
+        assert identity["reference_name"] == {"value": "Dana Cole", "spelled": None, "source": "records", "status": "unconfirmed"}
+
+
+def test_live_call_ignores_the_transcribers_guess_and_the_models_names(monkeypatch):
+    from app import llm
+    from app.workflow import handle_vapi_event, start_call
+
+    monkeypatch.setattr("app.workflow.place_call", lambda **kwargs: "vapi-1")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(llm, "extract_interview_llm", lambda transcript, ids: llm.InterviewExtract(
+        relationship_confirmed=True,
+        name_spellings=[llm.NameSpelling(name="Donna Coal", kind="person", spelled="D-O-N-N-A", confirmed=True)],
+    ))
+    monkeypatch.setattr("app.workflow.detect_redactions", lambda transcript, allow_llm=True: [])
+    with get_session() as session:
+        chris, dana = _refs(session)
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        start_call(session, dana.ref_id, force=True)
+        messages = [
+            {"role": "bot", "message": "Hi Dana Cole. Is now a good time?", "secondsFromStart": 0},
+            {"role": "user", "message": "Yes.", "secondsFromStart": 2},
+            {"role": "bot", "message": SPELL_NAME, "secondsFromStart": 4},
+            {"role": "user", "message": "Donna Coal. I'd rather not spell it.", "secondsFromStart": 6},
+            {"role": "bot", "message": "When did you work together?", "secondsFromStart": 9},
+            {"role": "user", "message": "From 2024 at Mercy Journal.", "secondsFromStart": 11},
+        ]
+        handle_vapi_event(session, {"message": {"type": "end-of-call-report", "endedReason": "customer-ended-call", "call": {"id": "vapi-1"}, "artifact": {"messages": messages}}})
+        identity = _identity(session, dana.ref_id)
+        assert identity["reference_name"]["value"] == "Dana Cole"
+        assert identity["reference_name"]["status"] == "unconfirmed"
+        assert identity["organization"]["value"] == "Mercy General"
+        assert "Donna" not in str(identity) and "Journal" not in str(identity)
+
+
 def test_prompt_tells_the_agent_to_wait_for_unfinished_answers():
     prompt = _prompt()
     assert "Take your time" in prompt
