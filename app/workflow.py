@@ -35,6 +35,7 @@ from app.normalize import (
 from app.display import display_quote, display_text
 from app.names import mask_names
 from app.examples import count_examples
+from app.supervision import supervisor_confirmed
 from app.report import draft_narrative, keep_findings, recommendation_reasons, signal_rule
 from app.samples import sample_reply
 from app.scheduling import demo_ignores_call_window, next_window_open, slot_for_reply, within_call_hours, within_window, zone
@@ -1102,10 +1103,37 @@ def _finalize(
     transcript: list[dict],
     ended_reason: str,
 ) -> None:
+    attempt.status = "completed"
+    attempt.ended_at = now()
+    attempt.ended_reason = ended_reason
+    _score_call(session, check, ref, config, candidate, attempt, extract, transcript)
+    ref.status = "completed"
+    ref.window_override = None
+    session.add(ref)
+    finished = _try_finish(session, check, config)
+    if not finished:
+        _refresh_schedule_state(session, check, config)
+        _status_sms(session, check, candidate, config)
+
+
+def _score_call(
+    session: Session,
+    check: Check,
+    ref: Reference,
+    config: ClientConfig,
+    candidate: Candidate,
+    attempt: CallAttempt,
+    extract: InterviewExtract,
+    transcript: list[dict],
+    *,
+    rescoring: bool = False,
+) -> None:
+    """Score one finished call and store its assessment. Sends nothing and changes no state."""
     redactions = detect_redactions(transcript)
     clean = scrub_transcript(transcript, redactions)
     findings = [item.model_dump() for item in extract.findings]
-    example_count = count_examples([item.quote for item in extract.concrete_examples], clean)
+    example_count = count_examples([item.quote for item in extract.concrete_examples], transcript)
+    supervisor = supervisor_confirmed(transcript, extract.supervisor_confirmed)
     equals, ring = _contact_risk(session, ref, candidate)
     if equals:
         _flag(check, "self_contact")
@@ -1123,7 +1151,7 @@ def _finalize(
         recalled_to=scrub_plain(extract.recalled_to),
         claimed_title=ref.claimed_title,
         recalled_title=scrub_plain(extract.recalled_title),
-        supervisor_confirmed=extract.supervisor_confirmed,
+        supervisor_confirmed=supervisor,
         email_domain_matches_org=ref.email_domain_matches_org,
         concrete_examples=example_count,
         equals_candidate_contact=equals,
@@ -1162,15 +1190,12 @@ def _finalize(
         would_rehire=extract.would_rehire,
         mostly_generic=extract.mostly_generic,
     )
-    attempt.status = "completed"
-    attempt.ended_at = now()
-    attempt.ended_reason = ended_reason
     attempt.transcript = clean
     attempt.recalled_title = scrub_plain(extract.recalled_title)
     attempt.recalled_from = scrub_plain(extract.recalled_from)
     attempt.recalled_to = scrub_plain(extract.recalled_to)
     attempt.relationship_confirmed = extract.relationship_confirmed
-    attempt.supervisor_confirmed = extract.supervisor_confirmed
+    attempt.supervisor_confirmed = supervisor
     attempt.structured_answers = {
         "would_rehire": extract.would_rehire,
         "red_flags": list(extract.red_flags),
@@ -1197,21 +1222,72 @@ def _finalize(
         redactions=[{"category": item["category"], "t_seconds": item["t_seconds"], "ref_id": ref.ref_id} for item in redactions],
     )
     session.add(assessment)
-    ref.status = "completed"
-    ref.window_override = None
-    session.add(ref)
-    for item in redactions:
-        record_event(
-            session,
-            check.check_id,
-            "redaction",
-            {"category": item["category"], "t_seconds": item["t_seconds"], "ref_id": ref.ref_id},
-        )
+    if not rescoring:
+        for item in redactions:
+            record_event(
+                session,
+                check.check_id,
+                "redaction",
+                {"category": item["category"], "t_seconds": item["t_seconds"], "ref_id": ref.ref_id},
+            )
     record_event(session, check.check_id, "assessment_recorded", {"ref_id": ref.ref_id, "source_level": source.level, "signal": signal})
-    finished = _try_finish(session, check, config)
-    if not finished:
-        _refresh_schedule_state(session, check, config)
-        _status_sms(session, check, candidate, config)
+
+
+RESCORABLE = {"completed", "needs_review"}
+
+
+def _outcome(check: Check) -> dict:
+    return {"source": check.source_confidence, "signal": check.candidate_signal, "result": check.overall_recommendation}
+
+
+def rescore_check(session: Session, check_id: str) -> dict:
+    """Re-run extraction, scoring, the report and the ATS update from the stored transcripts. Places no call, sends no SMS."""
+    from app.llm import LLMError, extract_interview_llm
+
+    check = _require_check(session, check_id)
+    if check.state not in RESCORABLE:
+        raise ValueError(f"Not re-scored: the check is {check.state.replace('_', ' ')}")
+    if not os.getenv("OPENAI_API_KEY"):
+        raise ValueError("Not re-scored: extraction needs OPENAI_API_KEY")
+    config = load_client(check.client_id)
+    candidate = _require_candidate(session, check.candidate_id)
+    scored = []
+    for ref in _refs(session, check.check_id):
+        attempts = session.exec(
+            select(CallAttempt).where(CallAttempt.ref_id == ref.ref_id, CallAttempt.status == "completed").order_by(CallAttempt.id)
+        ).all()
+        if ref.status != "completed" or not attempts or not attempts[-1].transcript:
+            continue
+        attempt = attempts[-1]
+        # Already the whole interview: a call that finished an interrupted one stored both calls joined.
+        transcript = attempt.transcript
+        try:
+            extract = extract_interview_llm(transcript, [question.id for question in config.questions])
+        except LLMError as exc:
+            record_event(session, check.check_id, "llm_fallback", {"task": "rescore", "error": str(exc), "attempt_id": attempt.id})
+            raise ValueError(f"Not re-scored: extraction failed ({exc})") from exc
+        _score_call(session, check, ref, config, candidate, attempt, extract, transcript, rescoring=True)
+        scored.append(ref)
+    if not scored:
+        raise ValueError("Not re-scored: no completed call has a stored transcript")
+    before = _outcome(check)
+    session.flush()
+    report = _assemble_report(session, check, config, [ref for ref in _refs(session, check.check_id) if ref.status == "completed"])
+    check.report = report
+    check.source_confidence = report["source_confidence"]
+    check.candidate_signal = report["candidate_signal"]
+    check.overall_recommendation = report["overall_recommendation"]
+    session.add(check)
+    enqueue(session, check, config)
+    after = _outcome(check)
+    record_event(
+        session,
+        check.check_id,
+        "rescored_by_operator",
+        {"references": [ref.ref_id for ref in scored], "before": before, "after": after},
+    )
+    session.commit()
+    return after
 
 
 def _known_names(session: Session, check: Check, config: ClientConfig, candidate: Candidate) -> tuple[set[str], list[str]]:

@@ -245,13 +245,24 @@ def _sounds_alike(said: str, listed: str) -> bool:
     return any(len(short) >= 2 and long.startswith(short) for a in heard for b in wanted for short, long in ((a, b), (b, a)))
 
 
-def spoken_match(text: str, record: str) -> str | None:
-    """match when every word of the listing is heard (phonetically or with a small slip); differ when other words are said."""
+def spoken_match(text: str, record: str, *, letters: bool = True) -> str | None:
+    """match when every word of the listing is heard (phonetically or with a small slip), said or spelled out in passing;
+    differ only when a word they said sounds like no part of the listing; None when the answer is only partial."""
     words = _spoken_words(text)
-    if not words:
+    # A deliberate spelling (the reply to "could you spell") is judged letter by letter elsewhere, never by sound.
+    spelled = [word.replace("-", "") for word in _words_from_letters(text)] if letters else []
+    if not words and not spelled:
         return None
     listed = [_letters(part) for part in record.split() if _letters(part)]
-    return "match" if all(any(_sounds_alike(word, part) for word in words) for part in listed) else "differ"
+    heard = words + spelled
+    if all(any(_sounds_alike(word, part) for word in heard) for part in listed):
+        return "match"
+    # "My name is Chris c h r I s h a l e e": the letters run the whole name together.
+    if spelled and close_letters("".join(spelled), record):
+        return "match"
+    if any(not any(_sounds_alike(word, part) for part in listed) for word in words):
+        return "differ"
+    return None
 
 
 def _replies(transcript: list[dict], pattern: re.Pattern, *, first_only: bool = False) -> list[str]:
@@ -277,10 +288,11 @@ def _replies(transcript: list[dict], pattern: re.Pattern, *, first_only: bool = 
 def _identity_item(transcript: list[dict], spell_ask: re.Pattern, say_ask: re.Pattern, record: str | None, *, greeting: bool) -> dict:
     said = _replies(transcript, say_ask)
     # Names heard anywhere they were offered: the greeting ("Yes, this is Dana Cole") or before the letters ("It's Mercy General, M E R C Y").
-    heard = said + (_replies(transcript, GREETING, first_only=True) if greeting else []) + _replies(transcript, spell_ask, first_only=True)
+    heard = [(text, True) for text in said + (_replies(transcript, GREETING, first_only=True) if greeting else [])]
+    heard += [(text, False) for text in _replies(transcript, spell_ask, first_only=True)]
     spoken = None
     if record:
-        if any(spoken_match(text, record) == "match" for text in heard):
+        if any(spoken_match(text, record, letters=letters) == "match" for text, letters in heard):
             spoken = "match"
         elif any(spoken_match(text, record) == "differ" for text in said):
             spoken = "differ"

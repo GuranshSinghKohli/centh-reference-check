@@ -1,7 +1,7 @@
 "use client";
 
 import { motion, useReducedMotion } from "framer-motion";
-import { Ban, Check, FileQuestion } from "lucide-react";
+import { Ban, Check, FileQuestion, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -31,6 +31,7 @@ import { AtsUpdates, Evidence, MessageThread } from "./evidence";
 import { ReferenceCard } from "./reference-card";
 
 const DANGER_FLAGS = new Set(["identity_mismatch", "wrong_person"]);
+const RESCORABLE = new Set(["completed", "needs_review"]);
 
 export function CheckDetailPage({ id }: { id: string }) {
   const { data, error, isPending, refetch } = useCheck(id);
@@ -74,6 +75,7 @@ function CheckDetailBody({ data }: { data: CheckDetail }) {
         </div>
         <div className="flex items-center gap-4">
           {!check.terminal && <CancelCheck checkId={check.check_id} name={candidate.full_name} />}
+          {RESCORABLE.has(check.state) && <RescoreCheck checkId={check.check_id} />}
           <ResultBlock data={data} />
         </div>
       </header>
@@ -288,6 +290,31 @@ function CancelCheck({ checkId, name }: { checkId: string; name: string }) {
           <AlertDialogAction variant="destructive" onClick={() => cancel.mutate(undefined)}>
             Cancel check
           </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+function RescoreCheck({ checkId }: { checkId: string }) {
+  const rescore = useAction(() => api.rescoreCheck(checkId));
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger asChild>
+        <Button variant="outline" disabled={rescore.isPending}>
+          <RefreshCw aria-hidden /> Re-score from transcript
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Re-score from the stored transcripts?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Extraction, scoring and the report run again on the calls already recorded, and the ATS gets the new result. No one is called or texted.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep the current scores</AlertDialogCancel>
+          <AlertDialogAction onClick={() => rescore.mutate(undefined)}>Re-score</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

@@ -1,0 +1,147 @@
+[
+ {
+  "t_seconds": 1.444,
+  "speaker": "agent",
+  "text": "Hi. May I speak with Chris Hale? I'm an AI assistant from Senth calling on behalf of Sunrise Staffing about a reference for Elena Park."
+ },
+ {
+  "t_seconds": 14.164,
+  "speaker": "agent",
+  "text": "Are you still there?"
+ },
+ {
+  "t_seconds": 15.77,
+  "speaker": "reference",
+  "text": "Yeah. Yeah. I'm here."
+ },
+ {
+  "t_seconds": 21.424,
+  "speaker": "agent",
+  "text": "Thank you. This call is recorded. Is now a good time?"
+ },
+ {
+  "t_seconds": 25.759998046875,
+  "speaker": "reference",
+  "text": "Yep. For sure."
+ },
+ {
+  "t_seconds": 28.744001953125,
+  "speaker": "agent",
+  "text": "Could you please tell me your full name?"
+ },
+ {
+  "t_seconds": 32.2,
+  "speaker": "reference",
+  "text": "My name is Chris c h r I s h a l e e"
+ },
+ {
+  "t_seconds": 42.4440029296875,
+  "speaker": "agent",
+  "text": "Thank you. What is the name of the organization where you work together?"
+ },
+ {
+  "t_seconds": 48.9499970703125,
+  "speaker": "reference",
+  "text": "It's"
+ },
+ {
+  "t_seconds": 52.5540029296875,
+  "speaker": "agent",
+  "text": "Could you please spell the name of the organization where you work together?"
+ },
+ {
+  "t_seconds": 60.260001953125,
+  "speaker": "reference",
+  "text": "General, m e r c y spins g e n u r a l."
+ },
+ {
+  "t_seconds": 73.084,
+  "speaker": "agent",
+  "text": "So that's g e n e r a l. Correct?"
+ },
+ {
+  "t_seconds": 77.89,
+  "speaker": "reference",
+  "text": "No. The first half of the name is m e r c y and then second half of the name is g e n e r a a."
+ },
+ {
+  "t_seconds": 93.754,
+  "speaker": "agent",
+  "text": "Thank you for the correction. So that's m e r c y g e n e r a l. Correct?"
+ },
+ {
+  "t_seconds": 100.1300048828125,
+  "speaker": "reference",
+  "text": "Yep. Correct."
+ },
+ {
+  "t_seconds": 102.764,
+  "speaker": "agent",
+  "text": "Thank you. When did you work together? A month and year for the start, and the end is enough."
+ },
+ {
+  "t_seconds": 108.43,
+  "speaker": "reference",
+  "text": "From June 20 24 to September 20 25."
+ },
+ {
+  "t_seconds": 112.7940048828125,
+  "speaker": "agent",
+  "text": "Thank you. What was Elena Park's role while you worked together?"
+ },
+ {
+  "t_seconds": 117.99,
+  "speaker": "reference",
+  "text": "And she was a staff admin on the medical search unit."
+ },
+ {
+  "t_seconds": 126.9040048828125,
+  "speaker": "agent",
+  "text": "Did you supervise Elena Park, or did someone else?"
+ },
+ {
+  "t_seconds": 131.48998999023436,
+  "speaker": "reference",
+  "text": "No. I was the 1 to go by some"
+ },
+ {
+  "t_seconds": 136.124,
+  "speaker": "agent",
+  "text": "Thank you. How reliable was Elena Park with attendance, callouts, and showing up ready for a shift? Could you give 1 specific shift or week as an example?"
+ },
+ {
+  "t_seconds": 148.25,
+  "speaker": "reference",
+  "text": "2 extra night shifts when we both should stop."
+ },
+ {
+  "t_seconds": 151.56,
+  "speaker": "reference",
+  "text": "And then 1 of the coworker was sick."
+ },
+ {
+  "t_seconds": 157.174,
+  "speaker": "agent",
+  "text": "Would you work with Elena Park again or rehire her into the same kind of role?"
+ },
+ {
+  "t_seconds": 161.9,
+  "speaker": "reference",
+  "text": "Absolutely. I would rehire her."
+ },
+ {
+  "t_seconds": 167.084,
+  "speaker": "agent",
+  "text": "What should a hiring manager know about working with Elena Park day to day? Could you share a concrete situation with other staff or a supervisor?"
+ },
+ {
+  "t_seconds": 175.82,
+  "speaker": "reference",
+  "text": "Yeah. In the past 20 25, a patient went into rapid response. Elena spotted it early. Called the team and stayed calm the whole time. And this 1, he need to grow as well for her. Early on, she tried to do everything herself. She spotted it early. She learned to deliver to nursing assistants, and it made her much more efficient."
+ },
+ {
+  "t_seconds": 204.424,
+  "speaker": "agent",
+  "text": "Thank you very much for your time and valuable insights about Elena Park. Have a great day. Goodbye."
+ }
+]

@@ -174,8 +174,12 @@ def extract_interview_llm(transcript: list[dict], question_ids: list[str]) -> In
         "Extract what the reference recalled. Do not infer the candidate's claimed "
         "title or dates; only use what the reference said. Every finding quote must be "
         "copied from the transcript word for word, keeping the transcriber's mistakes; never fix or paraphrase it. "
-        "concrete_examples lists each specific event the reference described: something the candidate did on a "
-        "particular occasion, such as covering extra shifts, catching a medication error, or calling a rapid response. "
+        "supervisor_confirmed is true when the reference says they supervised the candidate, for example "
+        "'I was her supervisor', 'I supervised her', 'I was her charge nurse', 'charge nurse over her', 'she reported to me', "
+        "or a yes to the supervision question; false when they say someone else supervised. "
+        "concrete_examples lists each specific situation, action, or outcome the reference described: something the candidate "
+        "did on a particular occasion, such as covering extra shifts, catching a medication error, or calling a rapid response, "
+        "and growth over time, such as learning to speak up in huddles and now leading handoffs. "
         "Give one entry per event, quoting the reference's own line. General praise like 'she was reliable' is not an example. "
         "Write recalled_from and recalled_to as YYYY-MM when a month and year are said, reading a spoken year the "
         "transcriber split, like '20 24' or '20, 24', as 2024. "
@@ -211,7 +215,9 @@ def redact_with_llm(transcript: list[dict]) -> list[dict]:
         "Identify protected information a reference volunteered: medical or disability, "
         "pregnancy or family status, age, religion, race or ethnicity, national origin, "
         "sexual orientation, gender identity, marital status, workers' compensation, or "
-        "union activity. Return only the category and the timestamp. Do not quote the words.",
+        "union activity, about the candidate or a coworker. A patient's condition (a pregnant patient, a patient with kidney "
+        "problems, a patient after surgery) is clinical work, not protected information. "
+        "Return only the category and the timestamp. Do not quote the words.",
         _transcript_lines(transcript),
         RedactionList,
     )

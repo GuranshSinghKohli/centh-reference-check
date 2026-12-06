@@ -96,11 +96,14 @@ def build_assistant_prompt(
         "marital status, workers' compensation, or union activity. If they bring it up, "
         "do not follow it. Return to the next question.\n"
         "Ask one question at a time. When an answer is vague, use the follow-up once.\n"
+        f"If the answer to the supervision question does not clearly say whether they supervised {candidate_name}, ask once: "
+        f"\"{CONFIRM_SUPERVISOR.format(candidate=candidate_name)}\"\n"
         f"{PATIENCE}\n"
         f"{NAME_ACCURACY}"
     )
 
 
+CONFIRM_SUPERVISOR = "Just to confirm, were you {candidate}'s supervisor? A yes or no is fine."
 SAY_REFERENCE_NAME = "Could you please tell me your full name?"
 SAY_ORGANIZATION = "What is the name of the organization where you worked together?"
 SPELL_REFERENCE_NAME = "Could you please spell your first and last name?"

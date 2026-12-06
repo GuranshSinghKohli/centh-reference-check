@@ -63,6 +63,11 @@
           <button class="text-sm underline underline-offset-2" type="submit">Cancel this check</button>
         </form>
       {% endif %}
+      {% if check.state in ("completed", "needs_review") %}
+        <form method="post" action="/checks/{{ check.check_id }}/rescore" class="mt-4">
+          <button class="text-sm underline underline-offset-2" type="submit">Re-score from transcript</button>
+        </form>
+      {% endif %}
     </article>
   </section>
 

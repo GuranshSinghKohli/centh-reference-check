@@ -360,6 +360,7 @@ export const api = {
   startCheck: (clientId: string, candidateId: string) => post<ActionResult>("/api/checks", { client_id: clientId, candidate_id: candidateId }),
   importClient: (clientId: string) => post<ActionResult>(`/api/clients/${encodeURIComponent(clientId)}/import`),
   cancelCheck: (id: string) => post<ActionResult>(`/api/checks/${encodeURIComponent(id)}/cancel`),
+  rescoreCheck: (id: string) => post<ActionResult>(`/api/checks/${encodeURIComponent(id)}/rescore`),
   placeCall: (refId: string) => post<ActionResult>(`/api/references/${encodeURIComponent(refId)}/call`),
   callAgain: (refId: string) => post<ActionResult>(`/api/references/${encodeURIComponent(refId)}/call-again`),
   candidateReply: (id: string, body: { body?: string; sample?: boolean }) => post<ActionResult>(`/api/checks/${encodeURIComponent(id)}/reply`, body),

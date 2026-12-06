@@ -29,6 +29,7 @@ from app.workflow import (
     call_again,
     call_again_notice,
     cancel_check,
+    rescore_check,
     contact_matches,
     effective_zone,
     handle_candidate_message,
@@ -298,6 +299,18 @@ def cancel(check_id: str):
         except Exception as exc:
             raise HTTPException(400, str(exc)) from exc
     return _redirect(check_id, "Check cancelled")
+
+
+@router.post("/checks/{check_id}/rescore")
+def rescore(check_id: str):
+    with get_session() as session:
+        try:
+            after = rescore_check(session, check_id)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            return _redirect(check_id, str(exc))
+    return _redirect(check_id, f"Re-scored from the transcripts: {(after['result'] or '').upper()}")
 
 
 @router.post("/references/{ref_id}/reply")

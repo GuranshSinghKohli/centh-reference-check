@@ -30,6 +30,7 @@ from app.workflow import (
     call_again,
     call_again_notice,
     cancel_check,
+    rescore_check,
     contact_matches,
     effective_zone,
     handle_candidate_message,
@@ -810,6 +811,20 @@ def cancel(check_id: str) -> ActionResult:
             raise HTTPException(409, f"Not cancelled: the check is already {check.state.replace('_', ' ')}")
         cancel_check(session, check_id)
     return ActionResult(message="Check cancelled", check_id=check_id)
+
+
+@router.post("/checks/{check_id}/rescore", response_model=ActionResult)
+def rescore(check_id: str) -> ActionResult:
+    """Re-run extraction and scoring from the stored transcripts; no call is placed and no SMS is sent."""
+    with get_session() as session:
+        if session.get(Check, check_id) is None:
+            raise _not_found("check")
+        try:
+            after = rescore_check(session, check_id)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+    result = (after["result"] or "").upper()
+    return ActionResult(message=f"Re-scored from the transcripts: {after['source']} source, {after['signal']} signal, {result}", check_id=check_id)
 
 
 @router.post("/references/{ref_id}/call", response_model=ActionResult)

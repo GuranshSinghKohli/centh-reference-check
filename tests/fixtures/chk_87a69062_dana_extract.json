@@ -1,0 +1,44 @@
+{
+ "_source": "CHK-87A69062 live extraction as stored (call_attempts and structured_answers); concrete_examples and findings, which were not stored, come from re-running extract_interview_llm on the same transcript",
+ "recalled_title": null,
+ "recalled_from": "2024-02",
+ "recalled_to": "2025-11",
+ "relationship_confirmed": true,
+ "supervisor_confirmed": false,
+ "would_rehire": "yes",
+ "red_flags": [],
+ "mostly_generic": false,
+ "concrete_examples": [
+  {
+   "quote": "she covered an open shift 2 nights ago.",
+   "t_seconds": 84.35
+  },
+  {
+   "quote": "she got a long medication. Those were a pregnant patient. Before it was given. She double checked it and faxed it to a pharmacist.",
+   "t_seconds": 110.84
+  }
+ ],
+ "findings": [],
+ "answers": [
+  {
+   "question_id": "reliability",
+   "answer": "She's very depend because"
+  },
+  {
+   "question_id": "rehire",
+   "answer": "Absolutely."
+  },
+  {
+   "question_id": "working_style",
+   "answer": "she used to be quiet in huddle. She learned to speak up, and now she needs."
+  }
+ ],
+ "name_spellings": [
+  {
+   "name": "Mercy General",
+   "kind": "organization",
+   "spelled": "m e r c y. G e n e r a l",
+   "confirmed": true
+  }
+ ]
+}

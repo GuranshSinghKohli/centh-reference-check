@@ -32,12 +32,20 @@ class VapiError(Exception):
     pass
 
 
+# The same words on every call, so they never carry a claim. On CHK-87A69062 "I was her charge nurse, her supervisor"
+# came out as "I was on time to provide you".
+SUPERVISION_TERMS = ["charge nurse", "supervisor", "supervised"]
+
+
 def transcriber_config(hints: list[str]) -> dict:
-    """Boost proper nouns where the transcriber supports it. Hints must never carry claimed titles or dates."""
+    """Boost proper nouns and the supervision words where the transcriber supports it.
+
+    Hints must never carry claimed titles or dates.
+    """
     provider = os.getenv("VAPI_TRANSCRIBER_PROVIDER") or "deepgram"
     model = os.getenv("VAPI_TRANSCRIBER_MODEL") or ("nova-3" if provider == "deepgram" else "")
     config = {"provider": provider, "model": model, "language": "en"}
-    phrases = list(dict.fromkeys(hint.strip() for hint in hints if hint and hint.strip()))
+    phrases = list(dict.fromkeys(hint.strip() for hint in [*hints, *SUPERVISION_TERMS] if hint and hint.strip()))
     if provider != "deepgram" or not phrases:
         return config
     if model.startswith(("nova-3", "flux")):

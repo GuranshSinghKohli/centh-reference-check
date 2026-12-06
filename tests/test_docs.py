@@ -34,6 +34,7 @@ LESSONS = [
     "Reference reuse caught by ring detection",
     "Demo and test data leaking into the real ATS",
     "A real reference flagged as someone else, with no examples or dates",
+    "Good calls, wrong scores",
 ]
 SECRET_SHAPES = [r"\bsk-[A-Za-z0-9]{10,}", r"\bAC[0-9a-f]{32}\b", r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"]
 

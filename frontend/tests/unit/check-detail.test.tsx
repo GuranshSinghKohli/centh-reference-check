@@ -129,6 +129,26 @@ describe("check detail", () => {
     expect(within(header).getByRole("heading", { level: 1, name: "Priya Shah" })).toBeInTheDocument();
   });
 
+  it("re-scores a finished check only after the confirm dialog, without placing a call", async () => {
+    const user = userEvent.setup();
+    const { calls } = setup(checkDetail(), [
+      { method: "POST", path: `/api/checks/${ID}/rescore`, body: { ok: true, message: "Re-scored from the transcripts: high source, positive signal, CLEAR", check_id: ID, vapi_call_id: null } },
+    ]);
+    await user.click(await screen.findByRole("button", { name: "Re-score from transcript" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Re-score from the stored transcripts?" });
+    expect(within(dialog).getByText(/No one is called or texted/)).toBeInTheDocument();
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+    await user.click(within(dialog).getByRole("button", { name: "Re-score" }));
+    expect(await screen.findByText("Re-scored from the transcripts: high source, positive signal, CLEAR")).toBeInTheDocument();
+    expect(calls.filter((call) => call.method === "POST").map((call) => call.path)).toEqual([`/api/checks/${ID}/rescore`]);
+  });
+
+  it("offers re-scoring only once the calls are done", async () => {
+    setup(checkDetail({ check: { state: "interviewing", terminal: false, overall_recommendation: null } }));
+    await screen.findByRole("heading", { name: "Priya Shah" });
+    expect(screen.queryByRole("button", { name: "Re-score from transcript" })).not.toBeInTheDocument();
+  });
+
   it("hides cancel once the check is finished", async () => {
     setup();
     await screen.findByRole("heading", { name: "Priya Shah" });

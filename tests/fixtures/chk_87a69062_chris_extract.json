@@ -1,0 +1,50 @@
+{
+ "_source": "CHK-87A69062 live extraction as stored (call_attempts and structured_answers); concrete_examples and findings, which were not stored, come from re-running extract_interview_llm on the same transcript",
+ "recalled_title": null,
+ "recalled_from": "2024-06",
+ "recalled_to": "2025-09",
+ "relationship_confirmed": true,
+ "supervisor_confirmed": false,
+ "would_rehire": "yes",
+ "red_flags": [],
+ "mostly_generic": false,
+ "concrete_examples": [
+  {
+   "quote": "2 extra night shifts when we both should stop.",
+   "t_seconds": 148.0
+  },
+  {
+   "quote": "In the past 20 25, a patient went into rapid response. Elena spotted it early. Called the team and stayed calm the whole time.",
+   "t_seconds": 175.0
+  }
+ ],
+ "findings": [],
+ "answers": [
+  {
+   "question_id": "reliability",
+   "answer": "2 extra night shifts when we both should stop."
+  },
+  {
+   "question_id": "rehire",
+   "answer": "Absolutely. I would rehire her."
+  },
+  {
+   "question_id": "working_style",
+   "answer": "In the past 20 25, a patient went into rapid response. Elena spotted it early. Called the team and stayed calm the whole time."
+  }
+ ],
+ "name_spellings": [
+  {
+   "name": "Chris Hale",
+   "kind": "person",
+   "spelled": "c h r I s h a l e e",
+   "confirmed": true
+  },
+  {
+   "name": "General Mercy",
+   "kind": "organization",
+   "spelled": "m e r c y g e n e r a l",
+   "confirmed": true
+  }
+ ]
+}

@@ -1,0 +1,117 @@
+[
+ {
+  "t_seconds": 1.499,
+  "speaker": "agent",
+  "text": "Hi. May I speak with Dana Cole? I'm an AI assistant from calling on behalf of Sunrise Staffing about a reference for Elena Park."
+ },
+ {
+  "t_seconds": 10.69,
+  "speaker": "reference",
+  "text": "Yep. My name is Dana Cole."
+ },
+ {
+  "t_seconds": 16.039,
+  "speaker": "agent",
+  "text": "Thank you. This call is recorded. Is now a good time?"
+ },
+ {
+  "t_seconds": 19.72,
+  "speaker": "reference",
+  "text": "For sure."
+ },
+ {
+  "t_seconds": 22.569,
+  "speaker": "agent",
+  "text": "Could you please tell me your full name?"
+ },
+ {
+  "t_seconds": 26.0299990234375,
+  "speaker": "reference",
+  "text": "My name is Dana Cole."
+ },
+ {
+  "t_seconds": 29.539,
+  "speaker": "agent",
+  "text": "Thank you. What is the name of the organization where you work together?"
+ },
+ {
+  "t_seconds": 33.63,
+  "speaker": "reference",
+  "text": "It's Mercy General, m e r c y. G e n e r a l."
+ },
+ {
+  "t_seconds": 45.389,
+  "speaker": "agent",
+  "text": "Thank you. When did you work together? A month and year for the start, and the end is enough."
+ },
+ {
+  "t_seconds": 52.04,
+  "speaker": "reference",
+  "text": "February 20 24 to November 20 25."
+ },
+ {
+  "t_seconds": 57.059,
+  "speaker": "agent",
+  "text": "Thank you. What was Elena Park's role while you worked together?"
+ },
+ {
+  "t_seconds": 61.61,
+  "speaker": "reference",
+  "text": "She was a staff item on the medical surgical unit."
+ },
+ {
+  "t_seconds": 69.539,
+  "speaker": "agent",
+  "text": "Did you supervise Elena Park, did someone else?"
+ },
+ {
+  "t_seconds": 73.59000390625,
+  "speaker": "reference",
+  "text": "I was on time to provide you."
+ },
+ {
+  "t_seconds": 78.599,
+  "speaker": "agent",
+  "text": "Thank you. How reliable was Elena Park with attendance, callouts, and showing up ready for a shift? Could you please give me"
+ },
+ {
+  "t_seconds": 84.35,
+  "speaker": "reference",
+  "text": "Cheese pizza pan. She's very depend because she covered an open shift 2 nights ago."
+ },
+ {
+  "t_seconds": 92.189,
+  "speaker": "agent",
+  "text": "Would you work with Elena Park again or rehire her into the same kind of role?"
+ },
+ {
+  "t_seconds": 97.22,
+  "speaker": "reference",
+  "text": "Absolutely. I would be her her"
+ },
+ {
+  "t_seconds": 101.839,
+  "speaker": "agent",
+  "text": "What should a hiring manager know about working with Elena Park day to day? Could you please give me a concrete situation with other staff or a supervisor?"
+ },
+ {
+  "t_seconds": 110.84,
+  "speaker": "reference",
+  "text": "Well, I'll just give you 1 strength and 1 8 test to go for her. For the strength, she got a long medication. Those were a pregnant patient. Before it was given. She double checked it and faxed it to a pharmacist. And for the ABS to grow, she used to be quiet in huddle. She learned to speak up, and now she"
+ },
+ {
+  "t_seconds": 129.51001000976564,
+  "speaker": "reference",
+  "text": "needs"
+ },
+ {
+  "t_seconds": 133.739,
+  "speaker": "agent",
+  "text": "Thank you for sharing that information. I appreciate your time today, Dana Cole. If there's nothing else, I'll end the call now."
+ },
+ {
+  "t_seconds": 140.11,
+  "speaker": "reference",
+  "text": "No. That's all."
+ }
+]

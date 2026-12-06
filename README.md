@@ -216,6 +216,7 @@ Each entry gives what happened, then the fix.
 - **Turn-taking: cut-offs, then over-long waits.** The agent first jumped in while references were still thinking, then after tuning waited too long after complete answers. Fix: separate waits for finished and unfinished speech, smart endpointing, an idle check-in, and a prompt rule to move on right after a complete answer. All values are configurable.
 - **Speech-to-text mangling names.** "Centh" was heard as "Synth" and reference names came back as near-misses. Fix: letter-by-letter spelling with read-back, deterministic parsing, transcriber keyterm hints, and a display layer that shows "Centh".
 - **A real reference flagged as someone else, with no examples or dates.** On CHK-DF033AE4 Chris Hale spelled "b h r I s", then "c, c for cat, h r I f", and the parser built "B-H-R-I-S C-C-H-R-I-F", a mismatch. Both references told specific stories but got 0/15 for examples, and Chris's "June 20 24 to September 20 25" scored as could not recall. Fix: say-first identity with phonetic and confusable-letter matching, examples verified by fuzzy quote matching and counted from the told events, and split spoken years read as years. Both transcripts are a scenario in the matrix.
+- **Good calls, wrong scores.** On CHK-87A69062 the transcriber turned "I was her charge nurse, her supervisor" into "I was on time to provide you", so supervision scored 0/15. The guardrail redacted Dana's whole examples answer because it mentioned "a pregnant patient", and Chris's "My name is Chris c h r I s h a l e e" left his name unconfirmed. Fix: supervision words go to the transcriber as keyterms, the agent confirms an unclear supervision answer with a yes/no, and plain supervision phrases count. A patient's condition is no longer redacted, and examples are counted from the extracted list against the transcript the model read. Letters spelled in passing confirm a name. An operator can now re-score a finished check from its stored transcripts.
 - **Voicemail false positives.** Vapi's voicemail detector hung up on real people answering. Fix: detection is off by default (`VAPI_VOICEMAIL_DETECTION=on` re-enables it). The transcript check still catches carrier greetings.
 - **Silence timeouts misread as no answer.** On CHK-DAAF64AD a reference spelled their name, answered the dates and then went quiet; Vapi ended on `silence-timed-out`, which was scored as no answer and used up the last attempt. Fix: the interrupted state, which keeps the transcript, doesn't count the attempt, and resumes with only the unanswered questions.
 - **Calling without naming the person.** The opening ("Hi, Dana Cole. This is an AI assistant…") never asked for the reference or said who the call was about. Fix: "Hi, may I speak with Dana Cole? I'm an AI assistant from Centh calling on behalf of Sunrise Staffing about a reference for Elena Park." If it's the wrong person, the agent apologizes and ends the call, and the reference is marked `wrong_person` and flagged.
@@ -253,10 +254,10 @@ Each run prints an expected-vs-actual table (source level, signal, result, flags
 ## Testing
 
 ```bash
-pytest -q -rf                                 # backend: 457 tests, including every scenario in the matrix
+pytest -q -rf                                 # backend: 487 tests, including every scenario in the matrix
 python scripts/autopilot.py --all             # the scenario matrix, expected vs actual (see Scenario matrix)
 cd frontend
-npm test && npm run typecheck && npm run lint # Vitest + Testing Library: 47 tests
+npm test && npm run typecheck && npm run lint # Vitest + Testing Library: 49 tests
 npm run e2e                                   # Playwright smoke: 3 tests
 ```
 
