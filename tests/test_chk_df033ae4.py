@@ -99,3 +99,41 @@ def test_a_name_that_matches_when_said_needs_no_spelling():
     identity = verify_identity(transcript, reference_name="Chris Hale", organization="Mercy General")
     assert [item["status"] for item in identity.values()] == ["confirmed", "confirmed"]
     assert [item["source"] for item in identity.values()] == ["spoken_matches_records", "spoken_matches_records"]
+
+
+def test_prompt_asks_to_say_the_name_first_and_spells_only_when_it_sounds_different():
+    from app.client_config import load_client
+    from app.voice.prompt import SAY_ORGANIZATION, SAY_REFERENCE_NAME, SPELL_ORGANIZATION, SPELL_REFERENCE_NAME, build_assistant_prompt
+
+    prompt = build_assistant_prompt(load_client("sunrise_staffing"), candidate_name="Elena Park", reference_name="Dana Cole")
+    assert prompt.index(SAY_REFERENCE_NAME) < prompt.index(SPELL_REFERENCE_NAME) < prompt.index(SAY_ORGANIZATION) < prompt.index(SPELL_ORGANIZATION)
+    assert "sounds like Dana Cole" in prompt and "without asking them to spell it" in prompt
+    assert "Mercy" not in prompt
+
+
+def test_a_simulated_call_confirms_by_saying_and_skips_spelling():
+    from app.personas import Persona, simulated_call
+    from app.voice.prompt import SPELL_ORGANIZATION, SPELL_REFERENCE_NAME
+    from app.models import Candidate, Reference
+
+    candidate = Candidate(candidate_id="CAN-1", client_id="sunrise_staffing", first_name="Elena", last_name="Park")
+    ref = Reference(ref_id="REF-1", check_id="CHK-1", name="Dana Cole", organization="Mercy General", phone="+12025550191")
+    _, transcript = simulated_call(Persona("Dana Cole"), candidate, ref)
+    texts = [line["text"] for line in transcript]
+    assert SPELL_REFERENCE_NAME not in texts and SPELL_ORGANIZATION not in texts
+    identity = verify_identity(transcript, reference_name="Dana Cole", organization="Mercy General")
+    assert {item["source"] for item in identity.values()} == {"spoken_matches_records"}
+
+
+def test_a_spoken_match_is_settled_so_a_resumed_call_does_not_ask_again():
+    from app.client_config import load_client
+    from app.voice.progress import interview_progress
+
+    transcript = [
+        {"t_seconds": 0, "speaker": "agent", "text": "Could you please tell me your full name?"},
+        {"t_seconds": 2, "speaker": "reference", "text": "Chris Hale."},
+        {"t_seconds": 4, "speaker": "agent", "text": "Thank you. What is the name of the organization where you worked together?"},
+        {"t_seconds": 6, "speaker": "reference", "text": "Mercy General."},
+    ]
+    progress = interview_progress(transcript, load_client("sunrise_staffing"), reference_name="Chris Hale", organization="Mercy General")
+    assert progress["identified"] == ["reference_name", "organization"]

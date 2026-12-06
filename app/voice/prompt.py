@@ -60,14 +60,21 @@ def build_assistant_prompt(
         f"{index}. {question.text} Follow up: {question.follow_up_hint}".rstrip()
         for index, question in enumerate(asked, start=len(recall) + 1)
     ) or "None left; they were answered on the earlier call."
-    name_step = f"Ask exactly: \"{SPELL_REFERENCE_NAME}\" {READ_BACK}"
-    organization_step = f"Ask exactly: \"{SPELL_ORGANIZATION}\" {READ_BACK}"
+    name_step = (
+        f"Ask exactly: \"{SAY_REFERENCE_NAME}\" If the name they say sounds like {reference_name}, say \"Thank you\" "
+        f"and go on to step 3 without asking them to spell it. Only if it sounds different, ask exactly: \"{SPELL_REFERENCE_NAME}\" {READ_BACK}"
+    )
+    organization_step = (
+        f"Ask exactly: \"{SAY_ORGANIZATION}\" If you heard a clear name, say \"Thank you\" and go on. "
+        f"Only if it was unclear, or you had to ask them to spell their own name in step 2, ask exactly: \"{SPELL_ORGANIZATION}\" {READ_BACK} "
+        "Never suggest or name an organization yourself."
+    )
     if resume:
         consent += f" You spoke with them before and the call was cut off. Your opening already said \"{RESUME_LINE}\"; do not say it again."
         if resume.skip_name:
-            name_step = "Skip this step: they already spelled and confirmed their name."
+            name_step = "Skip this step: they already confirmed their name."
         if resume.skip_organization:
-            organization_step = "Skip this step: they already spelled and confirmed the organization."
+            organization_step = "Skip this step: they already confirmed the organization."
     return (
         f"You work for {company} and are placing a reference call to {reference_name} about {candidate_name} "
         f"for {config.display_name}. Always say the company name exactly as {company}.\n"
@@ -94,6 +101,8 @@ def build_assistant_prompt(
     )
 
 
+SAY_REFERENCE_NAME = "Could you please tell me your full name?"
+SAY_ORGANIZATION = "What is the name of the organization where you worked together?"
 SPELL_REFERENCE_NAME = "Could you please spell your first and last name?"
 SPELL_ORGANIZATION = "Could you spell the name of the organization where you worked together?"
 READ_BACK = (

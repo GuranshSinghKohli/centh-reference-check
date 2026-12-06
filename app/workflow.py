@@ -525,8 +525,8 @@ def _resume_plan(session: Session, ref: Reference, config: ClientConfig) -> Resu
         return None
     progress = progress_across_calls(calls, config, reference_name=ref.name, organization=ref.organization)
     return Resume(
-        skip_name="reference_name" in progress["spelled"],
-        skip_organization="organization" in progress["spelled"],
+        skip_name="reference_name" in progress["identified"],
+        skip_organization="organization" in progress["identified"],
         remaining=progress["remaining"],
     )
 

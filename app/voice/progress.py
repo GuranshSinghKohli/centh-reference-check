@@ -6,7 +6,7 @@ import re
 
 from app.client_config import ClientConfig
 from app.voice.prompt import RECALL_IDS, RECALL_QUESTIONS
-from app.voice.spelling import ASK_ORGANIZATION, ASK_REFERENCE_NAME, verify_identity
+from app.voice.spelling import IDENTITY_ASKS, verify_identity
 
 STALL = re.compile(r"\b(moment|a second|a sec|hold on|let me think|give me a)\b|^\W*(um+|uh+|hmm+)\W*$", re.I)
 NOT_MOVING_ON = re.compile(r"take your time|are you still there|could you repeat|say that again", re.I)
@@ -43,7 +43,7 @@ def _complete(answer: str) -> bool:
 def answered_questions(transcript: list[dict], texts: dict[str, str]) -> list[str]:
     asked: list[tuple[int, str]] = []
     for index, line in enumerate(transcript):
-        if line["speaker"] != "agent" or ASK_REFERENCE_NAME.search(line["text"]) or ASK_ORGANIZATION.search(line["text"]):
+        if line["speaker"] != "agent" or any(ask.search(line["text"]) for ask in IDENTITY_ASKS):
             continue
         qid = next((qid for qid, text in texts.items() if _asks(line["text"], text)), None)
         if qid is None:
@@ -80,7 +80,10 @@ def progress_across_calls(calls: list[list[dict]], config: ClientConfig, *, refe
     answered = {qid for call in calls for qid in answered_questions(call, texts)}
     identity = verify_identity([line for call in calls for line in call], reference_name=reference_name, organization=organization)
     spelled = [field for field, item in identity.items() if item["spelled"] and item["status"] != "unconfirmed"]
+    # Settled either way, by a spoken match or a spelling: a resumed call does not ask again.
+    identified = [field for field, item in identity.items() if item["status"] != "unconfirmed"]
     return {
+        "identified": identified,
         "answered": [qid for qid in texts if qid in answered],
         "spelled": spelled,
         "remaining": [qid for qid in texts if qid not in answered],

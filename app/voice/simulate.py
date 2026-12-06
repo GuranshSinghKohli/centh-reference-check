@@ -31,28 +31,43 @@ OTHER_NAME = "Jordan Price"
 OTHER_ORGANIZATION = "Saint Lukes"
 
 
+def _read_back(ask: str, spelled: str, at: float, agrees: str) -> list[dict]:
+    return [
+        _line(at, "agent", ask),
+        _line(at + 0.1, "reference", spelled.replace("-", " ")),
+        _line(at + 0.2, "agent", f"So that's {spelled}, correct?"),
+        _line(at + 0.3, "reference", agrees),
+    ]
+
+
+def identity_steps(name: str, organization: str | None, listed_name: str) -> list[dict]:
+    """Steps 2 and 3: say the name and organization; spell only when the name does not sound like the listing."""
+    from app.voice.prompt import SAY_ORGANIZATION, SAY_REFERENCE_NAME, SPELL_ORGANIZATION, SPELL_REFERENCE_NAME
+    from app.voice.spelling import spoken_match
+
+    lines = [_line(0.2, "agent", SAY_REFERENCE_NAME), _line(0.3, "reference", f"It's {name}.")]
+    differs = spoken_match(name, listed_name) != "match"
+    lines += _read_back(SPELL_REFERENCE_NAME, _spelled(name), 0.4, "Yes, correct.") if differs else [_line(0.4, "agent", "Thank you.")]
+    if organization:
+        lines += [_line(1.0, "agent", SAY_ORGANIZATION), _line(1.1, "reference", f"{organization}.")]
+        lines += _read_back(SPELL_ORGANIZATION, _spelled(organization), 1.2, "That's right.") if differs else [_line(1.2, "agent", "Thank you.")]
+    return lines
+
+
 def _spelling_steps(ref: Reference, declines: bool, someone_else: bool = False) -> list[dict]:
     """Steps 2 and 3 of the call script, before the recall questions at two seconds."""
-    from app.voice.prompt import SPELL_ORGANIZATION, SPELL_REFERENCE_NAME
+    from app.voice.prompt import SAY_REFERENCE_NAME, SPELL_REFERENCE_NAME
 
     if declines:
-        return [_line(0.2, "agent", SPELL_REFERENCE_NAME), _line(0.5, "reference", "I'd rather not, if that's okay.")]
-    name = OTHER_NAME if someone_else else ref.name
-    organization = OTHER_ORGANIZATION if someone_else else ref.organization
-    lines = [
-        _line(0.2, "agent", SPELL_REFERENCE_NAME),
-        _line(0.4, "reference", _spelled(name).replace("-", " ")),
-        _line(0.6, "agent", f"So that's {_spelled(name)}, correct?"),
-        _line(0.8, "reference", "Yes, correct."),
-    ]
-    if ref.organization:
-        lines += [
-            _line(1.0, "agent", SPELL_ORGANIZATION),
-            _line(1.2, "reference", _spelled(organization).replace("-", " ")),
-            _line(1.4, "agent", f"So that's {_spelled(organization)}, correct?"),
-            _line(1.6, "reference", "That's right."),
+        return [
+            _line(0.2, "agent", SAY_REFERENCE_NAME),
+            _line(0.3, "reference", "I'd rather not say, if that's okay."),
+            _line(0.4, "agent", SPELL_REFERENCE_NAME),
+            _line(0.5, "reference", "I'd rather not, if that's okay."),
         ]
-    return lines
+    if someone_else:
+        return identity_steps(OTHER_NAME, OTHER_ORGANIZATION if ref.organization else None, ref.name)
+    return identity_steps(ref.name, ref.organization, ref.name)
 
 
 def _build(scenario: str, candidate: Candidate, ref: Reference) -> tuple[InterviewExtract, list[dict]]:

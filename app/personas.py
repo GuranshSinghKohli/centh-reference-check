@@ -107,19 +107,11 @@ def persona_lines(persona: Persona, candidate_first: str) -> Lines:
 
 def simulated_call(persona: Persona, candidate: Candidate, ref: Reference) -> tuple[InterviewExtract, list[dict]]:
     """The transcript a call with this persona produces and the extract a faithful model would return."""
-    from app.voice.prompt import SPELL_ORGANIZATION, SPELL_REFERENCE_NAME
+    from app.voice.simulate import identity_steps
 
     said = persona_lines(persona, candidate.first_name)
     name, organization = persona.spells_as or (ref.name, ref.organization or ORGANIZATION)
-    transcript = [
-        _line(0.2, "agent", SPELL_REFERENCE_NAME),
-        _line(0.4, "reference", _spelled(name).replace("-", " ")),
-        _line(0.6, "agent", f"So that's {_spelled(name)}, correct?"),
-        _line(0.8, "reference", "Yes, correct."),
-        _line(1.0, "agent", SPELL_ORGANIZATION),
-        _line(1.2, "reference", _spelled(organization).replace("-", " ")),
-        _line(1.4, "agent", f"So that's {_spelled(organization)}, correct?"),
-        _line(1.6, "reference", "That's right."),
+    transcript = identity_steps(name, organization, ref.name) + [
         _line(3, "agent", "When did you work together?"),
         _line(8, "reference", said.dates),
         _line(14, "agent", "What was their role?"),
