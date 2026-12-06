@@ -26,6 +26,7 @@ from app.scheduling import within_window, zone
 from app.states import TERMINAL
 from app.workflow import (
     cancel_check,
+    contact_matches,
     effective_zone,
     handle_candidate_message,
     handle_inbound_sms,
@@ -227,10 +228,12 @@ def check_detail(request: Request, check_id: str, notice: str | None = None):
         attempts = []
         assessments = {}
         calls = {}
+        rings = {}
         for ref in refs:
             ref_attempts = session.exec(select(CallAttempt).where(CallAttempt.ref_id == ref.ref_id)).all()
             attempts.extend(ref_attempts)
             calls[ref.ref_id] = _call_summary(ref, list(ref_attempts), effective_zone(candidate, ref))
+            rings[ref.ref_id] = contact_matches(session, ref, check.candidate_id)
             rows = session.exec(select(ReferenceAssessment).where(ReferenceAssessment.ref_id == ref.ref_id)).all()
             if rows:
                 assessments[ref.ref_id] = sorted(rows, key=lambda row: row.id or 0)[-1]
@@ -249,6 +252,7 @@ def check_detail(request: Request, check_id: str, notice: str | None = None):
                 "attempts": attempts,
                 "assessments": assessments,
                 "calls": calls,
+                "rings": rings,
                 "spans": spans,
                 "notice": notice,
                 "scenarios": SCENARIOS,

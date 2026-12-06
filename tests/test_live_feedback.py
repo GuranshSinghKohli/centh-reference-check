@@ -138,6 +138,46 @@ def test_extraction_prompt_separates_the_references_title_from_the_candidates():
     assert "reference_title" in llm.ExtractedReference.model_fields
 
 
+# ---- 4. Reference ring shows who else used the contact ----
+
+SHARED = "Dana Cole | supervisor | yes | | Mercy General | Feb 2024 - Nov 2025 | 202-555-7311 | dana@mercygeneral.org"
+
+
+def _check_with_reply(session, candidate_id, reply):
+    import_workbook(session, "sunrise_staffing", only={candidate_id})
+    check = session.exec(select(Check).where(Check.candidate_id == candidate_id)).one()
+    handle_candidate_message(session, check.check_id, reply)
+    return check
+
+
+def test_ring_lists_the_other_checks_that_used_the_same_contact():
+    from app.workflow import contact_matches
+
+    with get_session() as session:
+        first = _check_with_reply(session, "CAN-1001", SHARED)
+        second = _check_with_reply(session, "CAN-1002", SHARED)
+        assert "reference_ring" in second.flags
+        ref = session.exec(select(Reference).where(Reference.check_id == second.check_id)).one()
+        matches = contact_matches(session, ref)
+        assert [(m["check_id"], m["candidate_id"], m["matched"]) for m in matches] == [(first.check_id, "CAN-1001", "phone and email")]
+        assert matches[0]["candidate_name"]
+
+
+def test_desk_links_to_the_other_check_in_the_ring():
+    with get_session() as session:
+        first = _check_with_reply(session, "CAN-1001", SHARED)
+        second = _check_with_reply(session, "CAN-1002", SHARED)
+        first_id, second_id = first.check_id, second.check_id
+        other_name = session.get(__import__("app.models", fromlist=["Candidate"]).Candidate, "CAN-1001")
+        other_name = f"{other_name.first_name} {other_name.last_name}"
+    client = TestClient(app)
+    html = client.get(f"/checks/{second_id}").text
+    assert "Same contact used by" in html
+    assert f'href="/checks/{first_id}"' in html
+    assert other_name in html
+    assert f'href="/checks/{second_id}"' in client.get(f"/checks/{first_id}").text
+
+
 # ---- 3. Title rule compares the recalled title with the candidate's own claim ----
 
 

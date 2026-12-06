@@ -89,6 +89,15 @@
             <p class="text-sm">{{ ref.status }}{% if assessment %} · {{ assessment.source_score }}/100 {{ assessment.source_level }} · {{ assessment.candidate_signal }}{% endif %}</p>
           </div>
           <p class="mt-2 text-sm">Candidate's claimed title {{ ref.claimed_title or "none given" }}, {{ ref.claimed_from or "?" }} to {{ ref.claimed_to or "?" }}. Phone {{ ref.phone or "—" }}. Email {{ ref.email or "—" }}.</p>
+          {% set ring = rings.get(ref.ref_id) %}
+          {% if ring %}
+            <p class="mt-2 text-sm font-medium">Same contact used by:
+              {% for other in ring %}
+                {% if other.check_id %}<a class="underline" href="/checks/{{ other.check_id }}">{{ other.candidate_name }} ({{ other.check_id }})</a>{% else %}{{ other.candidate_name }} ({{ other.candidate_id }}){% endif %}
+                <span class="font-normal text-mute">as {{ other.as }}, same {{ other.matched }}</span>{% if not loop.last %};{% endif %}
+              {% endfor %}
+            </p>
+          {% endif %}
           {% set call = calls.get(ref.ref_id) %}
           {% if call and call.identity %}
             {% set who = call.identity.reference_name %}{% set org = call.identity.organization %}

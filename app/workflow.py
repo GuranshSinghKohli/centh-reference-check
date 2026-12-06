@@ -1307,25 +1307,52 @@ def _contact_risk(session: Session, ref: Reference, candidate: Candidate) -> tup
     equals = bool(phone and phone == normalize_phone(candidate.phone)) or bool(
         email and email == normalize_email(candidate.email)
     )
-    ring = False
+    return equals, bool(contact_matches(session, ref, candidate.candidate_id))
+
+
+def contact_matches(session: Session, ref: Reference, candidate_id: str | None = None) -> list[dict]:
+    """Other candidates' checks where this phone or email appears, as a reference or as the candidate."""
+    if candidate_id is None:
+        own = session.get(Check, ref.check_id)
+        candidate_id = own.candidate_id if own else None
+    phone = normalize_phone(ref.phone)
+    email = normalize_email(ref.email)
+
+    def matched(other_phone: str | None, other_email: str | None) -> str | None:
+        same = [kind for kind, ok in (("phone", phone and normalize_phone(other_phone) == phone), ("email", email and normalize_email(other_email) == email)) if ok]
+        return " and ".join(same) or None
+
+    found: dict[str, dict] = {}
+
+    def add(check: Check | None, how: str, as_what: str) -> None:
+        if check is None or check.candidate_id == candidate_id or check.check_id in found:
+            return
+        other = session.get(Candidate, check.candidate_id)
+        found[check.check_id] = {
+            "check_id": check.check_id,
+            "candidate_id": check.candidate_id,
+            "candidate_name": f"{other.first_name} {other.last_name}" if other else check.candidate_id,
+            "matched": how,
+            "as": as_what,
+        }
+
     for other in session.exec(select(Reference)).all():
-        if other.ref_id == ref.ref_id:
-            continue
-        same_phone = phone and normalize_phone(other.phone) == phone
-        same_email = email and normalize_email(other.email) == email
-        if not same_phone and not same_email:
-            continue
-        other_check = session.get(Check, other.check_id)
-        if other_check and other_check.candidate_id != candidate.candidate_id:
-            ring = True
+        if other.ref_id != ref.ref_id and (how := matched(other.phone, other.email)):
+            add(session.get(Check, other.check_id), how, "reference")
     for other in session.exec(select(Candidate)).all():
-        if other.candidate_id == candidate.candidate_id:
-            continue
-        if phone and normalize_phone(other.phone) == phone:
-            ring = True
-        if email and normalize_email(other.email) == email:
-            ring = True
-    return equals, ring
+        if other.candidate_id != candidate_id and (how := matched(other.phone, other.email)):
+            checks = session.exec(select(Check).where(Check.candidate_id == other.candidate_id)).all()
+            for check in checks:
+                add(check, how, "candidate")
+            if not checks:
+                found[f"candidate:{other.candidate_id}"] = {
+                    "check_id": None,
+                    "candidate_id": other.candidate_id,
+                    "candidate_name": f"{other.first_name} {other.last_name}",
+                    "matched": how,
+                    "as": "candidate",
+                }
+    return sorted(found.values(), key=lambda item: item["check_id"] or "")
 
 
 def _attach_finding(findings: list[dict], transcript: list[dict], needle: str, claim: str) -> None:
