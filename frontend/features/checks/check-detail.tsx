@@ -1,11 +1,16 @@
 "use client";
 
 import { motion, useReducedMotion } from "framer-motion";
-import { Ban, Check, FileQuestion, RefreshCw } from "lucide-react";
+import { Ban, Check, FileQuestion, Minus, RefreshCw, TriangleAlert } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 
 import { EmptyState, ErrorState } from "@/components/empty-state";
+import { CountUp } from "@/components/fx/count-up";
+import { RadialGauge } from "@/components/fx/radial-gauge";
+import { claimReveal, DrawnCheck } from "@/components/fx/result-mark";
+import { Waveform } from "@/components/fx/waveform";
 import { Panel } from "@/components/panel";
 import { Pill, StateBadge } from "@/components/status";
 import {
@@ -28,6 +33,7 @@ import { useAction, useCheck, useMeta } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
 import { AtsUpdates, Evidence, MessageThread } from "./evidence";
+import { QuoteFocusProvider } from "./quote-focus";
 import { ReferenceCard } from "./reference-card";
 
 const DANGER_FLAGS = new Set(["identity_mismatch", "wrong_person"]);
@@ -54,6 +60,7 @@ function CheckDetailBody({ data }: { data: CheckDetail }) {
   const meta = useMeta();
   const simulated = meta.data?.mode === "simulated";
   return (
+    <QuoteFocusProvider>
     <div className="space-y-6">
       <nav aria-label="Breadcrumb" className="text-sm text-muted-foreground">
         <Link href="/checks" className="hover:text-foreground">
@@ -67,6 +74,7 @@ function CheckDetailBody({ data }: { data: CheckDetail }) {
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-2xl font-semibold tracking-tight">{candidate.full_name}</h1>
             <StateBadge state={check.state} />
+            {check.state === "interviewing" && <LiveCall />}
           </div>
           <p className="mt-1.5 text-sm text-muted-foreground">
             {candidate.candidate_id} · {candidate.role} · {client.display_name}
@@ -98,7 +106,7 @@ function CheckDetailBody({ data }: { data: CheckDetail }) {
         {data.references.length === 0 ? (
           <p className="rounded-xl border border-dashed px-5 py-8 text-center text-sm text-muted-foreground">No references yet. The candidate still has to send them.</p>
         ) : (
-          data.references.map((ref) => <ReferenceCard key={ref.ref_id} reference={ref} terminal={check.terminal} windowOpen={data.window_open} />)
+          data.references.map((ref) => <ReferenceCard key={ref.ref_id} reference={ref} terminal={check.terminal} windowOpen={data.window_open} findings={data.findings} />)
         )}
       </section>
 
@@ -109,14 +117,33 @@ function CheckDetailBody({ data }: { data: CheckDetail }) {
         <AtsUpdates updates={data.ats_updates} atsType={client.ats_type} className="xl:col-span-2" />
       </div>
     </div>
+    </QuoteFocusProvider>
+  );
+}
+
+function LiveCall() {
+  return (
+    <span className="inline-flex h-6 items-center gap-2 rounded-full border border-teal/20 bg-teal-soft px-2.5 text-xs font-medium text-teal">
+      <span aria-hidden className="fx-live-dot size-1.5 rounded-full bg-teal" />
+      Live call
+      <Waveform />
+    </span>
   );
 }
 
 function ResultBlock({ data }: { data: CheckDetail }) {
+  const { check_id: id, state } = data.check;
   const result = data.check.overall_recommendation;
-  const text = result === "clear" ? "Clear" : result === "review" ? "Review" : data.check.terminal ? stateLabel(data.check.state) : "In progress";
+  const text = result === "clear" ? "Clear" : result === "review" ? "Review" : data.check.terminal ? stateLabel(state) : "In progress";
+  const box = useRef<HTMLDivElement>(null);
+  const done = state === "completed" && !!result;
+  useEffect(() => {
+    if (done && claimReveal(id)) box.current?.classList.add("fx-reveal");
+  }, [done, id]);
   return (
     <div
+      ref={box}
+      style={{ "--reveal": result === "clear" ? "var(--success)" : "var(--amber)" } as React.CSSProperties}
       className={cn(
         "min-w-36 rounded-xl border px-5 py-3",
         result === "clear" && "border-success/20 bg-success-soft",
@@ -124,28 +151,65 @@ function ResultBlock({ data }: { data: CheckDetail }) {
       )}
     >
       <p className="text-xs font-medium text-muted-foreground">Result</p>
-      <p className={cn("text-2xl font-semibold tracking-tight", result === "clear" && "text-success", result === "review" && "text-amber", !result && "text-muted-foreground")}>{text}</p>
+      <p className={cn("flex items-center gap-1.5 text-2xl font-semibold tracking-tight", result === "clear" && "text-success", result === "review" && "text-amber", !result && "text-muted-foreground")}>
+        {result === "clear" && <DrawnCheck className="size-6" />}
+        {text}
+      </p>
     </div>
   );
 }
+
+const LEVEL_TONE = { high: "success", medium: "amber", low: "danger" } as const;
+const SIGNAL_TONE = { positive: "success", mixed: "amber", concerning: "danger" } as const;
+const SIGNAL_STEPS = { concerning: 1, mixed: 2, positive: 3 } as const;
+const TONE_VAR = { success: "var(--success)", amber: "var(--amber)", danger: "var(--destructive)" } as const;
+const SIGNAL_ICON = { positive: Check, mixed: Minus, concerning: TriangleAlert } as const;
 
 function ScoresCard({ data }: { data: CheckDetail }) {
   const { check } = data;
   const assessed = data.references.filter((ref) => ref.assessment);
   const weakest = assessed.reduce<(typeof assessed)[number] | null>((low, ref) => (!low || ref.assessment!.source_percent < low.assessment!.source_percent ? ref : low), null);
+  const percent = weakest?.assessment ? weakest.assessment.source_percent : null;
+  const sourceTone = check.source_confidence ? LEVEL_TONE[check.source_confidence] : undefined;
+  const signalTone = check.candidate_signal ? SIGNAL_TONE[check.candidate_signal] : undefined;
+  const SignalIcon = check.candidate_signal ? SIGNAL_ICON[check.candidate_signal] : null;
   return (
     <Panel id="scores" title="Two scores, kept apart" className="lg:col-span-2">
       <p className="-mt-2 mb-4 text-sm text-muted-foreground">
         Source is how far to trust the references; signal is what they said. The result is Review if any reference is a low source or a concerning signal, otherwise Clear.
       </p>
       <dl className="grid grid-cols-3 gap-px overflow-hidden rounded-lg border bg-border">
-        <Score label="Source" value={check.source_confidence ? humanize(check.source_confidence) : "—"} tone={check.source_confidence === "low" ? "amber" : check.source_confidence === "high" ? "success" : undefined}>
+        <Score
+          label="Source"
+          value={check.source_confidence ? humanize(check.source_confidence) : "—"}
+          tone={sourceTone}
+          gauge={
+            <RadialGauge label={percent === null ? "Source score not available yet" : `Source score ${percent} of 100`} color={sourceTone ? TONE_VAR[sourceTone] : "var(--muted-foreground)"} fraction={(percent ?? 0) / 100}>
+              <span className="text-xl leading-none font-semibold tabular">{percent === null ? "—" : <CountUp value={percent} format={(value) => String(Math.round(value ?? 0))} />}</span>
+              <span className="mt-0.5 text-[10px] text-muted-foreground">/ 100</span>
+            </RadialGauge>
+          }
+        >
           {weakest?.assessment ? `${weakest.assessment.source_percent}% of achievable (${weakest.assessment.source_score} of ${weakest.assessment.source_achievable})` : "Not scored yet"}
         </Score>
-        <Score label="Signal" value={check.candidate_signal ? humanize(check.candidate_signal) : "—"} tone={check.candidate_signal === "concerning" ? "danger" : check.candidate_signal === "positive" ? "success" : undefined}>
+        <Score
+          label="Signal"
+          value={check.candidate_signal ? humanize(check.candidate_signal) : "—"}
+          tone={signalTone}
+          gauge={
+            <RadialGauge label={check.candidate_signal ? `Candidate signal ${check.candidate_signal}` : "Candidate signal not available yet"} color={signalTone ? TONE_VAR[signalTone] : "var(--muted-foreground)"} segments={3} filled={check.candidate_signal ? SIGNAL_STEPS[check.candidate_signal] : 0}>
+              {SignalIcon ? <SignalIcon className={cn("size-5", signalTone === "success" && "text-success", signalTone === "amber" && "text-amber", signalTone === "danger" && "text-destructive")} aria-hidden /> : <span className="text-xl leading-none font-semibold text-muted-foreground">—</span>}
+            </RadialGauge>
+          }
+        >
           {assessed.length > 1 ? "From the weakest reference" : assessed.length ? "From the one scored reference" : "Not scored yet"}
         </Score>
-        <Score label="Result" value={check.overall_recommendation ? humanize(check.overall_recommendation) : "—"} tone={check.overall_recommendation === "review" ? "amber" : check.overall_recommendation === "clear" ? "success" : undefined}>
+        <Score
+          label="Result"
+          value={check.overall_recommendation ? humanize(check.overall_recommendation) : "—"}
+          tone={check.overall_recommendation === "review" ? "amber" : check.overall_recommendation === "clear" ? "success" : undefined}
+          gauge={<ResultDial result={check.overall_recommendation} />}
+        >
           {check.overall_recommendation ? (check.overall_recommendation === "review" ? "A person should look" : "Nothing to follow up") : "Waiting on the calls"}
         </Score>
       </dl>
@@ -170,9 +234,21 @@ function ScoresCard({ data }: { data: CheckDetail }) {
   );
 }
 
-function Score({ label, value, tone, children }: { label: string; value: string; tone?: "success" | "amber" | "danger"; children: React.ReactNode }) {
+function ResultDial({ result }: { result: CheckDetail["check"]["overall_recommendation"] }) {
+  const label = result === "clear" ? "Result clear" : result === "review" ? "Result review" : "Result pending";
+  return (
+    <div className="relative mx-auto grid size-24 shrink-0 place-items-center" role="img" aria-label={label}>
+      <span className={cn("grid size-[4.5rem] place-items-center rounded-full border-[7px]", result === "clear" ? "border-success/25 bg-success-soft text-success" : result === "review" ? "border-amber/25 bg-amber-soft text-amber" : "border-muted text-muted-foreground")}>
+        {result === "clear" ? <Check className="size-6" strokeWidth={2.6} aria-hidden /> : result === "review" ? <TriangleAlert className="size-6" aria-hidden /> : <Minus className="size-5" aria-hidden />}
+      </span>
+    </div>
+  );
+}
+
+function Score({ label, value, tone, gauge, children }: { label: string; value: string; tone?: "success" | "amber" | "danger"; gauge?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="bg-card px-4 py-3">
+      {gauge && <div className="mb-2">{gauge}</div>}
       <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
       <dd className={cn("mt-0.5 text-xl font-semibold tabular", tone === "success" && "text-success", tone === "amber" && "text-amber", tone === "danger" && "text-destructive")}>{value}</dd>
       <dd className="mt-0.5 text-xs text-muted-foreground">{children}</dd>
@@ -216,6 +292,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 export function Timeline({ stages, state }: { stages: Stage[]; state: string }) {
   const reduce = useReducedMotion();
   const offPipeline = !stages.some((stage) => stage.state === state);
+  const terminalState = state === "completed";
   return (
     <div>
       <ol className="grid gap-y-4" style={{ gridTemplateColumns: `repeat(${stages.length}, minmax(0, 1fr))` }} aria-label="Check progress">
@@ -243,18 +320,12 @@ export function Timeline({ stages, state }: { stages: Stage[]; state: string }) 
                 )}
               >
                 {stage.status === "done" && <Check className="size-3.5" strokeWidth={3} aria-hidden />}
-                {stage.status === "current" && (
-                  <motion.span
-                    className="size-2 rounded-full bg-teal"
-                    animate={reduce ? undefined : { opacity: [1, 0.35, 1] }}
-                    transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }}
-                  />
-                )}
+                {stage.status === "current" && <span className={cn("size-2 rounded-full bg-teal", !terminalState && "fx-live-dot")} />}
               </span>
               <span className={cn("mt-2 px-1 text-xs", stage.status === "upcoming" ? "text-muted-foreground" : "font-medium")}>{stateLabel(stage.state)}</span>
               <span className="text-xs text-muted-foreground tabular">
                 <span className="sr-only">{stage.status}, </span>
-                {stage.status === "upcoming" ? "—" : duration(stage.seconds)}
+                {stage.status === "upcoming" ? "—" : <CountUp value={stage.seconds} format={duration} duration={700} />}
               </span>
             </li>
           );
@@ -298,11 +369,15 @@ function CancelCheck({ checkId, name }: { checkId: string; name: string }) {
 
 function RescoreCheck({ checkId }: { checkId: string }) {
   const rescore = useAction(() => api.rescoreCheck(checkId));
+  const start = () => {
+    const pending = toast.loading("Re-scoring from the stored transcripts…");
+    rescore.mutate(undefined, { onSettled: () => toast.dismiss(pending) });
+  };
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>
-        <Button variant="outline" disabled={rescore.isPending}>
-          <RefreshCw aria-hidden /> Re-score from transcript
+        <Button variant="outline" disabled={rescore.isPending} aria-busy={rescore.isPending}>
+          <RefreshCw aria-hidden className={cn(rescore.isPending && "animate-spin motion-reduce:animate-none")} /> {rescore.isPending ? "Re-scoring…" : "Re-score from transcript"}
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
@@ -314,7 +389,7 @@ function RescoreCheck({ checkId }: { checkId: string }) {
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Keep the current scores</AlertDialogCancel>
-          <AlertDialogAction onClick={() => rescore.mutate(undefined)}>Re-score</AlertDialogAction>
+          <AlertDialogAction onClick={start}>Re-score</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

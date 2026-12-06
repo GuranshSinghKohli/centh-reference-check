@@ -238,7 +238,7 @@ function StageChart({ data, index }: { data: Overview; index: number }) {
   );
 }
 
-const LEVEL_FILL: Record<string, string> = { high: "var(--chart-success)", medium: "var(--chart-3)", low: "var(--chart-4)", positive: "var(--chart-success)", mixed: "var(--chart-3)", concerning: "var(--chart-5)" };
+const LEVEL_FILL: Record<string, string> = { high: "var(--chart-success)", medium: "var(--chart-4)", low: "var(--chart-5)", positive: "var(--chart-success)", mixed: "var(--chart-4)", concerning: "var(--chart-5)" };
 
 type LevelRow = { key: string; label: string; count: number };
 

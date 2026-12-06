@@ -3,20 +3,25 @@
 import { motion, useReducedMotion } from "framer-motion";
 import { Check, ChevronRight, Link2, Minus, Phone, RotateCcw, TriangleAlert, X } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
+import { CountUp } from "@/components/fx/count-up";
+import { stagger } from "@/components/fx/stagger";
+import { prefersReducedMotion } from "@/components/fx/use-active";
 import { Pill, SignalBadge, SourceBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { api, type Assessment, type IdentityField, type ReferenceDetail, type Rule } from "@/lib/api";
+import { api, type Assessment, type Finding, type IdentityField, type ReferenceDetail, type Rule } from "@/lib/api";
 import { clock, humanize, localDateTime } from "@/lib/format";
 import { useAction, useMeta } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
+import { quoteLine, useQuoteFocus } from "./quote-focus";
+
 const CALLABLE = new Set(["scheduled", "contacted", "collected"]);
 
-export function ReferenceCard({ reference: ref, terminal, windowOpen }: { reference: ReferenceDetail; terminal: boolean; windowOpen: boolean }) {
+export function ReferenceCard({ reference: ref, terminal, windowOpen, findings = [] }: { reference: ReferenceDetail; terminal: boolean; windowOpen: boolean; findings?: Finding[] }) {
   const reduce = useReducedMotion();
   const meta = useMeta();
   const simulated = meta.data?.mode === "simulated";
@@ -116,7 +121,7 @@ export function ReferenceCard({ reference: ref, terminal, windowOpen }: { refere
         </div>
       </div>
 
-      {ref.transcript.length > 0 && <Transcript reference={ref} />}
+      {ref.transcript.length > 0 && <Transcript reference={ref} findings={findings} />}
       {simulated && !terminal && (ref.can_reply || ref.can_interview) && <SimulatedActions reference={ref} />}
     </motion.article>
   );
@@ -200,10 +205,11 @@ function CallAction({ reference: ref, terminal, windowOpen, live, testPhone }: {
   );
 }
 
-function points(rule: Rule): string {
-  if (rule.status === "not_applicable") return "N/A";
-  if (rule.status === "penalty") return `−${Math.abs(rule.earned)}`;
-  return `${rule.earned}/${rule.possible}`;
+function Points({ rule }: { rule: Rule }) {
+  if (rule.status === "not_applicable") return <>N/A</>;
+  if (rule.status === "penalty") return <>−{Math.abs(rule.earned)}</>;
+  if (rule.status === "earned") return <CountUp value={rule.earned} format={(value) => `${Math.round(value ?? 0)}/${rule.possible}`} duration={600} />;
+  return <>{`${rule.earned}/${rule.possible}`}</>;
 }
 
 const RULE_ICON = { earned: Check, missed: X, not_applicable: Minus, penalty: X } as const;
@@ -214,10 +220,10 @@ function Breakdown({ assessment, name }: { assessment: Assessment; name: string 
       <table className="w-full text-sm">
         <caption className="sr-only">Score breakdown for {name}</caption>
         <tbody>
-          {assessment.breakdown.map((rule) => {
+          {assessment.breakdown.map((rule, index) => {
             const Icon = RULE_ICON[rule.status];
             return (
-              <tr key={rule.id} className="align-top">
+              <tr key={rule.id} className="fx-rise align-top" style={stagger(index)}>
                 <td className="w-6 py-1">
                   <Icon
                     className={cn("mt-0.5 size-3.5", rule.status === "earned" && "text-success", rule.status === "missed" && "text-muted-foreground", rule.status === "penalty" && "text-destructive", rule.status === "not_applicable" && "text-muted-foreground/60")}
@@ -229,7 +235,7 @@ function Breakdown({ assessment, name }: { assessment: Assessment; name: string 
                   {rule.note && <span className="block text-xs text-muted-foreground">{rule.note}</span>}
                 </th>
                 <td className={cn("py-1 text-right font-mono text-xs tabular whitespace-nowrap", rule.status === "earned" && "text-success", rule.status === "penalty" && "text-destructive", rule.status !== "earned" && rule.status !== "penalty" && "text-muted-foreground")}>
-                  {points(rule)}
+                  <Points rule={rule} />
                 </td>
               </tr>
             );
@@ -242,7 +248,7 @@ function Breakdown({ assessment, name }: { assessment: Assessment; name: string 
               Source score
             </th>
             <td className="pt-2 text-right font-mono text-xs font-medium tabular whitespace-nowrap">
-              {assessment.source_score}/{assessment.source_achievable}
+              <CountUp value={assessment.source_score} format={(value) => `${Math.round(value ?? 0)}/${assessment.source_achievable}`} duration={900} />
             </td>
           </tr>
         </tfoot>
@@ -262,20 +268,51 @@ function Breakdown({ assessment, name }: { assessment: Assessment; name: string 
   );
 }
 
-function Transcript({ reference: ref }: { reference: ReferenceDetail }) {
+function Transcript({ reference: ref, findings }: { reference: ReferenceDetail; findings: Finding[] }) {
+  const [open, setOpen] = useState(false);
+  const list = useRef<HTMLOListElement>(null);
+  const { target } = useQuoteFocus();
+  const quoted = useMemo(() => new Set(findings.filter((finding) => finding.ref_id === ref.ref_id).map((finding) => quoteLine(ref.transcript, finding.quote, finding.t_seconds))), [findings, ref.ref_id, ref.transcript]);
+
+  const [handled, setHandled] = useState<number | null>(null);
+  if (target && target.refId === ref.ref_id && target.nonce !== handled) {
+    setHandled(target.nonce);
+    setOpen(true);
+  }
+
+  useEffect(() => {
+    if (!target || target.refId !== ref.ref_id || handled !== target.nonce) return;
+    const frame = requestAnimationFrame(() => {
+      const line = list.current?.querySelector<HTMLElement>(`[data-line="${quoteLine(ref.transcript, target.quote, target.t)}"]`);
+      if (!line) return;
+      line.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+      line.classList.remove("fx-flash");
+      void line.offsetWidth;
+      line.classList.add("fx-flash");
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [target, handled, ref.ref_id, ref.transcript]);
+
   return (
-    <Collapsible className="border-t">
-      <CollapsibleTrigger className="group flex w-full items-center gap-2 px-5 py-3 text-left text-sm text-muted-foreground hover:text-foreground">
+    <Collapsible className="border-t" open={open} onOpenChange={setOpen}>
+      <CollapsibleTrigger className="group flex w-full items-center gap-2 px-5 py-3 text-left text-sm text-muted-foreground transition-colors hover:text-foreground">
         <ChevronRight className="size-4 transition-transform group-data-[state=open]:rotate-90" aria-hidden />
         Transcript ({ref.transcript.length} lines)
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <ol className="space-y-1.5 px-5 pb-5 text-sm">
+        <ol ref={list} className="space-y-0.5 px-3 pb-5 text-sm">
           {ref.transcript.map((line, index) => (
-            <li key={index} className="grid grid-cols-[3rem_5.5rem_1fr] gap-2">
+            <li key={index} data-line={index} className={cn("grid scroll-mt-24 grid-cols-[3rem_5.5rem_1fr] gap-2 rounded-md px-2 py-1", quoted.has(index) && "bg-teal-soft/60")}>
               <span className="font-mono text-xs leading-5 text-muted-foreground">{clock(line.t_seconds)}</span>
               <span className="font-medium">{line.speaker === "agent" ? "Agent" : "Reference"}</span>
-              {line.text.trim() === "[redacted]" ? <span className="text-muted-foreground italic">Redacted</span> : <span>{line.text}</span>}
+              {line.text.trim() === "[redacted]" ? (
+                <span className="text-muted-foreground italic">Redacted</span>
+              ) : (
+                <span>
+                  {line.text}
+                  {quoted.has(index) && <span className="sr-only"> (quoted in evidence)</span>}
+                </span>
+              )}
             </li>
           ))}
         </ol>

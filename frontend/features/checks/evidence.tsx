@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, EyeOff, TriangleAlert } from "lucide-react";
+import { ChevronRight, EyeOff, TextSearch, TriangleAlert } from "lucide-react";
 
 import { Panel } from "@/components/panel";
 import { Pill } from "@/components/status";
@@ -8,6 +8,8 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import type { AtsUpdate, Finding, MessageRow, Redaction, ReferenceDetail, UnconfirmedName } from "@/lib/api";
 import { atsLabel, clock, humanize, localDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
+
+import { useQuoteFocus } from "./quote-focus";
 
 const FIELD_LABEL: Record<UnconfirmedName["field"], string> = {
   reference_name: "reference name",
@@ -17,6 +19,8 @@ const FIELD_LABEL: Record<UnconfirmedName["field"], string> = {
 
 export function Evidence({ findings, redactions, unconfirmed, references }: { findings: Finding[]; redactions: Redaction[]; unconfirmed: UnconfirmedName[]; references: ReferenceDetail[] }) {
   const nameOf = (refId: string | null) => references.find((ref) => ref.ref_id === refId)?.name;
+  const hasTranscript = (refId: string | null) => !!references.find((ref) => ref.ref_id === refId)?.transcript.length;
+  const { focus } = useQuoteFocus();
   const empty = findings.length === 0 && redactions.length === 0 && unconfirmed.length === 0;
   return (
     <Panel id="evidence" title="Evidence" description="Every finding is tied to the words that support it.">
@@ -26,25 +30,41 @@ export function Evidence({ findings, redactions, unconfirmed, references }: { fi
         <div className="space-y-5">
           {findings.length > 0 && (
             <ul className="divide-y">
-              {findings.map((finding, index) => (
-                <li key={index} className="py-4 first:pt-0 last:pb-0">
-                  <p className="text-sm font-medium">{finding.claim}</p>
-                  <blockquote className="mt-2 border-l border-teal/50 pl-3 text-sm text-foreground/90">&ldquo;{finding.quote}&rdquo;</blockquote>
-                  <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-muted-foreground">
-                    <span>{finding.ref_name || "Reference"}</span>
-                    <span aria-hidden>·</span>
-                    <span className="font-mono tabular">{clock(finding.t_seconds)}</span>
-                    <span aria-hidden>·</span>
-                    <span>{humanize(finding.sentiment)}</span>
-                    {finding.verify.map((reason) => (
-                      <Pill key={reason} tone="amber" className="ml-1">
-                        <TriangleAlert className="size-3" aria-hidden />
-                        Verify: {reason}
-                      </Pill>
-                    ))}
-                  </div>
-                </li>
-              ))}
+              {findings.map((finding, index) => {
+                const linked = hasTranscript(finding.ref_id);
+                return (
+                  <li key={index} className={cn("-mx-2 rounded-lg px-2 py-4 first:pt-2 last:pb-2", linked && "cursor-pointer transition-colors hover:bg-muted/50")} onClick={linked ? () => focus(finding) : undefined}>
+                    <p className="text-sm font-medium">{finding.claim}</p>
+                    <blockquote className="mt-2 border-l border-teal/50 pl-3 text-sm text-foreground/90">&ldquo;{finding.quote}&rdquo;</blockquote>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-muted-foreground">
+                      <span>{finding.ref_name || "Reference"}</span>
+                      <span aria-hidden>·</span>
+                      <span className="font-mono tabular">{clock(finding.t_seconds)}</span>
+                      <span aria-hidden>·</span>
+                      <span>{humanize(finding.sentiment)}</span>
+                      {finding.verify.map((reason) => (
+                        <Pill key={reason} tone="amber" className="ml-1">
+                          <TriangleAlert className="size-3" aria-hidden />
+                          Verify: {reason}
+                        </Pill>
+                      ))}
+                      {linked && (
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            focus(finding);
+                          }}
+                          className="ml-auto inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-teal transition-colors hover:bg-teal-soft"
+                        >
+                          <TextSearch className="size-3.5" aria-hidden />
+                          Show in transcript
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
           {redactions.length > 0 && (

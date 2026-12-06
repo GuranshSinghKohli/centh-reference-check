@@ -328,7 +328,48 @@
   to { transform: scale(2.6); opacity: 0; }
 }
 
+/* Audio level bars for a live call. */
+.fx-wave {
+  transform-origin: center;
+  animation: fx-wave 0.9s ease-in-out infinite alternate;
+}
+@keyframes fx-wave {
+  from { transform: scaleY(0.35); }
+  to { transform: scaleY(1); }
+}
+
+/* One-time result reveal: a settle-in scale with a soft ring in the result colour. */
+.fx-reveal {
+  animation: fx-reveal 900ms var(--ease-out-expo);
+}
+@keyframes fx-reveal {
+  0% { transform: scale(0.9); box-shadow: 0 0 0 0 color-mix(in oklch, var(--reveal, var(--teal)) 45%, transparent); }
+  45% { transform: scale(1.03); }
+  100% { transform: scale(1); box-shadow: 0 0 0 16px color-mix(in oklch, var(--reveal, var(--teal)) 0%, transparent); }
+}
+.fx-reveal .fx-draw {
+  stroke-dasharray: 1;
+  animation: fx-draw 520ms 260ms cubic-bezier(0.65, 0, 0.35, 1) backwards;
+}
+@keyframes fx-draw {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+
+/* A brief highlight on a transcript line the user jumped to. */
+.fx-flash {
+  animation: fx-flash 1.6s ease-out;
+}
+@keyframes fx-flash {
+  0%, 30% { background-color: color-mix(in oklch, var(--teal) 28%, transparent); }
+  100% { background-color: transparent; }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .fx-wave,
+  .fx-reveal,
+  .fx-reveal .fx-draw,
+  .fx-flash,
   .fx-aurora,
   .fx-page,
   .fx-rise,
@@ -344,5 +385,8 @@
   .fx-tilt {
     transform: none;
     transition: none;
+  }
+  .fx-flash {
+    background-color: color-mix(in oklch, var(--teal) 18%, transparent);
   }
 }

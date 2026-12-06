@@ -37,13 +37,13 @@ export function StateBadge({ state }: { state: string }) {
 
 export function SourceBadge({ level }: { level: Level | null | undefined }) {
   if (!level) return <span className="text-muted-foreground">—</span>;
-  const tone: Tone = level === "high" ? "success" : level === "low" ? "amber" : "neutral";
+  const tone: Tone = level === "high" ? "success" : level === "low" ? "danger" : "amber";
   return <Pill tone={tone}>Source {level}</Pill>;
 }
 
 export function SignalBadge({ signal }: { signal: Signal | null | undefined }) {
   if (!signal) return <span className="text-muted-foreground">—</span>;
-  const tone: Tone = signal === "positive" ? "success" : signal === "concerning" ? "danger" : "neutral";
+  const tone: Tone = signal === "positive" ? "success" : signal === "concerning" ? "danger" : "amber";
   return <Pill tone={tone}>Signal {signal}</Pill>;
 }
 
