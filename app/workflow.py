@@ -1292,6 +1292,7 @@ def _assemble_report(session: Session, check: Check, config: ClientConfig, refs:
                 "title_match": None if _reason_has(assessment.source_reasons, "title check not applicable") else _reason_has(assessment.source_reasons, "recalled title matches"),
                 "title_check": "not applicable" if _reason_has(assessment.source_reasons, "title check not applicable") else "applied",
                 "dates_overlap": _reason_has(assessment.source_reasons, "recalled dates overlap"),
+                "reference_ring": _reason_has(assessment.source_reasons, "used across candidates"),
                 "relationship_confirmed": bool(attempt and attempt.relationship_confirmed),
                 "supervisor_confirmed": bool(attempt and attempt.supervisor_confirmed),
                 "email_domain_matches_org": ref.email_domain_matches_org,
@@ -1303,7 +1304,7 @@ def _assemble_report(session: Session, check: Check, config: ClientConfig, refs:
         [row["source_level"] for row in rows],
         [row["candidate_signal"] for row in rows],
     )
-    if any("mismatch" in (row["name_status"], row["organization_status"]) for row in rows):
+    if any("mismatch" in (row["name_status"], row["organization_status"]) or row["reference_ring"] for row in rows):
         recommendation = "review"
     reasons = recommendation_reasons(rows)
     candidate = _require_candidate(session, check.candidate_id)

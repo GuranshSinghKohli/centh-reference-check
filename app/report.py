@@ -148,6 +148,8 @@ def recommendation_reasons(reference_rows: list[dict]) -> list[str]:
         ]
         if spelled:
             reasons.append(f"{row['name']}'s identity does not match the candidate's listing ({'; '.join(spelled)})")
+        if row.get("reference_ring"):
+            reasons.append(f"{row['name']}'s phone or email is also used by another candidate's reference")
         if row["source_level"] == "low":
             reasons.append(f"{row['name']} is a low-confidence source")
         if row["candidate_signal"] == "concerning":

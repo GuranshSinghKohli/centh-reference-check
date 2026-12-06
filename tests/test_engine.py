@@ -351,6 +351,29 @@ def test_reference_ring_is_penalized_across_candidates():
         assert "-30" in reasons
 
 
+def test_a_reference_ring_sends_the_check_to_review_with_a_reason():
+    shared = "\n".join(
+        [
+            "Dana Cole | former supervisor | yes | Registered Nurse | Mercy General | 2024-02 to 2025-11 | +1 202-555-0191 | dana.cole@mercygeneral.org",
+            "Chris Hale | colleague | no | Registered Nurse | Mercy General | 2024-06 to 2025-09 | +1 202-555-0192 | chris.hale@mercygeneral.org",
+        ]
+    )
+    with get_session() as session:
+        import_workbook(session, "sunrise_staffing")
+        for candidate_id in ("CAN-1001", "CAN-1002"):
+            check_id = _id(session, "sunrise_staffing", candidate_id)
+            handle_candidate_message(session, check_id, shared)
+            for ref in _refs(session, check_id):
+                handle_reference_message(session, ref.ref_id, "I'm free now")
+            for ref in _refs(session, check_id):
+                if ref.status == "scheduled":
+                    record_simulated_outcome(session, ref.ref_id, "strong")
+        second = _check(session, "sunrise_staffing", "CAN-1002")
+        assert second.source_confidence != "low"
+        assert second.overall_recommendation == "review"
+        assert any("also used by another candidate's reference" in reason for reason in second.report["reasons"])
+
+
 def test_dashboard_renders_a_check():
     from fastapi.testclient import TestClient
 
