@@ -7,3 +7,4 @@ __pycache__/
 data/ats_updates*.json
 data/vapi_payloads/
 data/backups/
+data/autopilot_runs.json
