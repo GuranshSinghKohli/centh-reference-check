@@ -66,6 +66,7 @@ def build_call_payload(
                 "messages": [{"role": "system", "content": system_prompt}],
             },
             "transcriber": transcriber_config(transcriber_hints or []),
+            "voicemailDetection": voicemail_detection(),
             "server": {"url": vapi_webhook_url(), "secret": os.environ["VAPI_WEBHOOK_SECRET"]},
             "serverMessages": ["end-of-call-report"],
             "endCallFunctionEnabled": True,
@@ -112,6 +113,14 @@ def place_call(
     return create_call(payload)
 
 
+VOICEMAIL_GREETING = re.compile(
+    r"leave (me )?(a|your) (message|name)|after the (tone|beep)|at the tone|record your message|finished recording|"
+    r"voice ?mail|mailbox|(can't|cannot|unable to) (take|answer|come to) (your|the|my) (call|phone)|"
+    r"not available|is unavailable|you have reached|you've reached|please hang up|press (pound|star|\d)",
+    re.I,
+)
+
+
 def call_outcome(ended_reason: str, transcript: list[dict]) -> str:
     """completed, voicemail, or no_answer. A call where the reference never spoke is not an interview."""
     reason = (ended_reason or "").lower()
@@ -119,9 +128,22 @@ def call_outcome(ended_reason: str, transcript: list[dict]) -> str:
         return "voicemail"
     if reason in NO_ANSWER_REASONS or "failed-to-connect" in reason:
         return "no_answer"
-    if not any(line["speaker"] == "reference" for line in transcript):
+    heard = [line["text"] for line in transcript if line["speaker"] == "reference"]
+    if not heard:
         return "no_answer"
+    if all(VOICEMAIL_GREETING.search(text) for text in heard):
+        return "voicemail"
     return "completed"
+
+
+def voicemail_detection() -> dict | str:
+    """No voicemailMessage is set, so the agent never speaks to a machine; Vapi ends the call as 'voicemail'."""
+    provider = (os.getenv("VAPI_VOICEMAIL_DETECTION") or "vapi").strip().lower()
+    if provider == "off":
+        return "off"
+    if provider == "vapi":
+        return {"provider": "vapi", "backoffPlan": {"startAtSeconds": 2, "frequencySeconds": 2.5, "maxRetries": 5}}
+    return {"provider": provider, "type": "transcript"}
 
 
 def parse_end_of_call(payload: dict) -> dict | None:

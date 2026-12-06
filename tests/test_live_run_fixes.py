@@ -209,6 +209,60 @@ def test_call_window_applies_when_demo_mode_is_off(saturday, monkeypatch):
         assert session.exec(select(CallAttempt)).first() is None
 
 
+# ---- 3. Voicemail is a no-answer ----
+
+GREETING = "Hi, you've reached Dana. I can't take your call right now. Please leave a message after the tone."
+
+
+@pytest.mark.parametrize(
+    "ended_reason, messages",
+    [
+        ("voicemail", [("bot", "Hi Dana Cole, this is an AI assistant from Senth.")]),
+        ("customer-ended-call", [("user", GREETING), ("bot", "Hi Dana Cole, this is an AI assistant from Senth.")]),
+        ("customer-ended-call", [("user", "The person you are calling is not available. At the tone, please record your message."), ("user", "When you have finished recording, you may hang up.")]),
+        ("assistant-ended-call", [("bot", "Hi Dana Cole, this is an AI assistant from Senth. Is now still a good time?")]),
+    ],
+    ids=["vapi-says-voicemail", "greeting-only", "carrier-voicemail", "no-human-turns"],
+)
+def test_voicemail_or_no_human_turns_retries_instead_of_completing(saturday, monkeypatch, ended_reason, messages):
+    with get_session() as session:
+        chris, dana = _references_scheduled(session)
+        monkeypatch.setenv("MESSAGING_MODE", "live")
+        start_call(session, dana.ref_id, force=True)
+        handle_vapi_event(session, _report("vapi-1", ended_reason, messages))
+        attempt = session.get(CallAttempt, 1)
+        assert attempt.status == "failed"
+        assert attempt.ended_reason in {"voicemail", "no_answer"}
+        assert attempt.vapi_ended_reason == ended_reason
+        assert session.get(Reference, dana.ref_id).status == "scheduled"
+        assert _events(session, dana.check_id, "call_retry_scheduled")
+
+
+def test_a_human_who_mentions_voicemail_is_still_an_interview():
+    from app.voice.vapi import call_outcome
+
+    transcript = [
+        {"t_seconds": 0.0, "speaker": "agent", "text": "Is now still a good time?"},
+        {"t_seconds": 3.0, "speaker": "reference", "text": "Yes, sorry, I almost let it go to voicemail."},
+        {"t_seconds": 6.0, "speaker": "reference", "text": "I supervised her on nights for two years."},
+    ]
+    assert call_outcome("customer-ended-call", transcript) == "completed"
+
+
+def test_call_payload_enables_vapi_voicemail_detection(monkeypatch):
+    from app.voice.vapi import build_call_payload
+
+    monkeypatch.setenv("VAPI_PHONE_NUMBER_ID", "phone-id")
+    monkeypatch.setenv("VAPI_WEBHOOK_SECRET", "secret")
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://example.invalid")
+    payload = build_call_payload(system_prompt="p", opening="o", metadata={})
+    assert payload["assistant"]["voicemailDetection"]["provider"] == "vapi"
+    assert "voicemailMessage" not in payload["assistant"]
+
+    monkeypatch.setenv("VAPI_VOICEMAIL_DETECTION", "off")
+    assert build_call_payload(system_prompt="p", opening="o", metadata={})["assistant"]["voicemailDetection"] == "off"
+
+
 # ---- Schema upgrades keep an existing database ----
 
 
