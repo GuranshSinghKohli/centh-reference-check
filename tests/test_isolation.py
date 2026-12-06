@@ -31,6 +31,12 @@ def test_developer_env_does_not_leak_into_tests():
     assert os.environ["OPENAI_MODEL"] == "gpt-4o-mini"
 
 
+def test_mock_ats_store_used_by_tests_is_outside_the_repo():
+    from mock_ats.server import _store
+
+    assert ROOT not in _store().resolve().parents
+
+
 def test_demo_script_writes_only_its_own_database(tmp_path):
     shared = ROOT / "data" / "refcheck.db"
     before = shared.stat().st_mtime_ns if shared.exists() else None

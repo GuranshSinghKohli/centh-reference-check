@@ -56,6 +56,7 @@ Set `MESSAGING_MODE=live` and fill the Twilio, Vapi, OpenAI, and `PUBLIC_BASE_UR
 - `python scripts/smoke_openai.py`, `scripts/smoke_twilio.py`, and `scripts/smoke_vapi.py` test one service each.
 - `python scripts/live_check.py sunrise_staffing CAN-1001` starts a single check. In live mode the desk's Import button loads candidates but starts no checks, because every message would land on the one test phone.
 - Live calls are placed one at a time. "Place live call now" on a check page calls a scheduled reference outside the call window.
+- `python scripts/reset_live_demo.py` empties the mock ATS inbox (`POST /ats/clear` on `MOCK_ATS_URL`) before a demo. The inbox page has a "Clear inbox" button too.
 
 ## What the demo shows
 

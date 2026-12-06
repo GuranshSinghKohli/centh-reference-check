@@ -3,35 +3,54 @@
 from __future__ import annotations
 
 import json
+import os
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 ROOT = Path(__file__).resolve().parent.parent
-STORE = ROOT / "data" / "ats_updates.json"
 
 app = FastAPI(title="Mock ATS")
 
 
+def _store() -> Path:
+    return Path(os.getenv("MOCK_ATS_STORE") or ROOT / "data" / "ats_updates.json")
+
+
 def _load() -> list[dict]:
-    if not STORE.exists():
+    """Rows are {received_at, payload}; rows saved before receipt times were recorded are bare payloads."""
+    store = _store()
+    if not store.exists():
         return []
-    return json.loads(STORE.read_text())
+    rows = json.loads(store.read_text())
+    return [row if set(row) == {"received_at", "payload"} else {"received_at": None, "payload": row} for row in rows]
 
 
 def _save(rows: list[dict]) -> None:
-    STORE.parent.mkdir(parents=True, exist_ok=True)
-    STORE.write_text(json.dumps(rows, indent=2))
+    store = _store()
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.write_text(json.dumps(rows, indent=2))
 
 
 @app.post("/updates")
 async def updates(request: Request) -> dict:
     payload = await request.json()
     rows = _load()
-    rows.append(payload)
+    rows.append({"received_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "payload": payload})
     _save(rows)
     return {"ok": True, "received": len(rows)}
+
+
+@app.post("/ats/clear", response_model=None)
+async def clear(request: Request) -> dict | RedirectResponse:
+    cleared = len(_load())
+    _save([])
+    form = await request.form() if "form" in request.headers.get("content-type", "") else {}
+    if form.get("next") == "/":
+        return RedirectResponse("/", status_code=303)
+    return {"ok": True, "cleared": cleared}
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -39,14 +58,19 @@ def index() -> str:
     rows = _load()
     items = []
     for row in reversed(rows):
-        pretty = json.dumps(row, indent=2)
-        label = row.get("id") or row.get("workerId") or "update"
-        event = row.get("event") or ""
-        kind = "Bullhorn" if row.get("entity") else "VMS" if row.get("vendor") else "Update"
+        payload = row["payload"]
+        pretty = json.dumps(payload, indent=2)
+        label = payload.get("id") or payload.get("workerId") or "update"
+        event = payload.get("event") or ""
+        kind = "Bullhorn" if payload.get("entity") else "VMS" if payload.get("vendor") else "Update"
         items.append(
             f"<article><p class='meta'>{kind} · {label} · {event}</p><pre>{_escape(pretty)}</pre></article>"
         )
     body = "\n".join(items) or "<p class='empty'>No updates yet.</p>"
+    clear_form = (
+        "<form method='post' action=\"/ats/clear\" onsubmit=\"return confirm('Clear every update in the inbox?')\">"
+        "<input type='hidden' name='next' value='/'><button type='submit'>Clear inbox</button></form>"
+    )
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -68,6 +92,7 @@ def index() -> str:
   <header>
     <h1>Mock ATS</h1>
     <p class="lede">Updates posted by the reference check engine. Bullhorn and VMS payloads land in the same inbox.</p>
+    {clear_form}
   </header>
   <main>{body}</main>
 </body>

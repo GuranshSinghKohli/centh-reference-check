@@ -1,4 +1,5 @@
 import os
+import tempfile
 from pathlib import Path
 
 # app.main loads .env without overriding, so every documented setting is pinned to its .env.example value first;
@@ -24,6 +25,7 @@ os.environ["SHOW_ROUTING_CODES"] = ""
 os.environ["VAPI_VOICEMAIL_DETECTION"] = ""
 os.environ["FRONTEND_ORIGIN"] = ""
 os.environ["MOCK_ATS_URL"] = ""
+os.environ["MOCK_ATS_STORE"] = str(Path(tempfile.mkdtemp(prefix="mock-ats-")) / "ats_updates.json")
 os.environ["DESK_URL"] = ""
 for _name in ("VAPI_WAIT_SECONDS", "VAPI_NO_PUNCTUATION_WAIT_SECONDS", "VAPI_SMART_ENDPOINTING", "VAPI_LIVEKIT_WAIT_FUNCTION"):
     os.environ[_name] = ""
