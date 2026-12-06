@@ -261,7 +261,7 @@ def _busy_report():
         "source_confidence": "low",
         "candidate_signal": "mixed",
         "reasons": ["Dana Cole is a low-confidence source", "Chris Hale gave a concerning signal (reliability concern)", "a third reason"],
-        "findings": [{"claim": f"Claim {i}.", "t_seconds": float(i), "quote": "q"} for i in range(4)],
+        "findings": [{"claim": f"Confirmed fact number {i}.", "t_seconds": float(i * 65), "quote": "q", "ref_name": "Dana Cole"} for i in range(1, 8)],
         "redactions": [{"category": "medical", "t_seconds": 3.0}],
         "references": [{"name": "Dana Cole", "organization": "Mercy General"}],
     }
@@ -286,11 +286,41 @@ def test_model_narrative_is_trimmed_to_five_sentences(monkeypatch):
     from app.report import draft_narrative
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-    long = " ".join(["Priya Shah finished reference checks."] + [f"Fact number {i} came from Dana Cole." for i in range(1, 8)])
+    long = " ".join(["Priya Shah finished reference checks with a review recommendation."] + [f"Dana Cole confirmed fact number {i}." for i in range(1, 8)])
     monkeypatch.setattr(llm, "draft_narrative_llm", lambda packet: long)
     text = draft_narrative(_priya(), _busy_report(), {"Dana Cole"})
     assert len(_sentences(text)) == 5
-    assert text.startswith("Priya Shah finished reference checks.")
+    assert text.startswith("Priya Shah finished reference checks with a review recommendation.")
+
+
+def test_local_narrative_cites_each_claim_from_a_quoted_finding():
+    from app.report import draft_narrative
+
+    sentences = _sentences(draft_narrative(_priya(), _busy_report()))
+    assert sentences[2:] == [
+        "Dana Cole at 01:05: confirmed fact number 1.",
+        "Dana Cole at 02:10: confirmed fact number 2.",
+        "Dana Cole at 03:15: confirmed fact number 3.",
+    ]
+    assert not any("redacted" in sentence or "keeps" in sentence for sentence in sentences)
+
+
+def test_local_narrative_says_when_no_finding_was_quoted():
+    from app.report import draft_narrative
+
+    text = draft_narrative(_priya(), {**_busy_report(), "findings": []})
+    assert _sentences(text)[-1] == "No finding was backed by a transcript quote."
+
+
+def test_model_narrative_with_a_claim_no_finding_supports_is_replaced(monkeypatch):
+    from app.report import draft_narrative
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    invented = "Priya Shah finished reference checks with a review recommendation. Dana Cole called her the best nurse on the floor."
+    monkeypatch.setattr(llm, "draft_narrative_llm", lambda packet: invented)
+    text = draft_narrative(_priya(), _busy_report(), {"Dana Cole"})
+    assert "best nurse" not in text
+    assert text.startswith("Priya Shah (CAN-1001)")
 
 
 def test_narrative_prompt_asks_for_at_most_five_factual_sentences():
@@ -298,6 +328,7 @@ def test_narrative_prompt_asks_for_at_most_five_factual_sentences():
 
     source = inspect.getsource(llm.draft_narrative_llm)
     assert "at most five" in source and "full name" in source
+    assert "restates one listed finding" in source
 
 
 # ---- 5d. Source score as a percentage of achievable points ----

@@ -189,6 +189,7 @@ def draft_narrative_llm(packet: str) -> str:
     return _parse(
         "Write a hiring-team narrative of at most five factual sentences from the supplied findings only. "
         "No opinions, filler, or advice. "
+        "Each sentence either states the recommendation and scores or restates one listed finding; add no other facts. "
         "Refer to the candidate by the full name given after 'Candidate:', exactly as written. "
         "Do not name any other person or organization unless it appears after 'Reference:'. "
         "Do not change the recommendation or the scores. Do not mention health, "

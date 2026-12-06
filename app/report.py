@@ -12,6 +12,8 @@ from app.models import Candidate
 from app.scoring import rollup
 
 MAX_NARRATIVE_SENTENCES = 5
+MAX_CITED_FINDINGS = 3
+SCORE_WORDS = ("recommend", "confidence", "signal")
 
 
 def quote_in_transcript(quote: str | None, transcript: list[dict]) -> bool:
@@ -53,16 +55,53 @@ def draft_narrative(candidate: Candidate, report: dict, allowed_names=()) -> str
         try:
             text = draft_narrative_llm(packet)
             cleaned = first_sentences(display_text(scrub_plain(text)) or "")
-            if cleaned and cleaned != "[redacted]" and full_name in cleaned and not foreign_names(cleaned, allowed):
+            if (
+                cleaned
+                and cleaned != "[redacted]"
+                and full_name in cleaned
+                and not foreign_names(cleaned, allowed)
+                and grounded(cleaned, report.get("findings") or [], allowed)
+            ):
                 return cleaned
         except Exception:
             pass
     return first_sentences(_local_narrative(candidate, report))
 
 
+def _sentences(text: str) -> list[str]:
+    return [part for part in re.split(r"(?<=[.!?])\s+", text.strip()) if part]
+
+
 def first_sentences(text: str, limit: int = MAX_NARRATIVE_SENTENCES) -> str:
-    parts = [part for part in re.split(r"(?<=[.!?])\s+", text.strip()) if part]
-    return " ".join(parts[:limit])
+    return " ".join(_sentences(text)[:limit])
+
+
+def _content_words(text: str) -> set[str]:
+    return {word for word in re.findall(r"[a-z]+", text.lower()) if len(word) > 3}
+
+
+def grounded(text: str, findings: list[dict], names=()) -> bool:
+    """Every sentence states the scores or restates a quoted finding's claim (most of its words appear in one claim)."""
+    name_words = set().union(*(_content_words(name) for name in names)) if names else set()
+    claims = [_content_words(finding.get("claim") or "") for finding in findings]
+    for sentence in _sentences(text):
+        if any(word in sentence.lower() for word in SCORE_WORDS):
+            continue
+        words = _content_words(sentence) - name_words
+        if words and max((len(words & claim) / len(words) for claim in claims), default=0) < 0.5:
+            return False
+    return True
+
+
+def _clock(seconds: float) -> str:
+    whole = int(seconds or 0)
+    return f"{whole // 60:02d}:{whole % 60:02d}"
+
+
+def _cited(finding: dict) -> str:
+    claim = (_sentences(finding.get("claim") or "") or [""])[0].rstrip(".!? ")
+    who = finding.get("ref_name") or "A reference"
+    return f"{who} at {_clock(finding.get('t_seconds'))}: {claim[:1].lower()}{claim[1:]}."
 
 
 def _packet(candidate: Candidate, report: dict) -> str:
@@ -86,23 +125,16 @@ def _local_narrative(candidate: Candidate, report: dict) -> str:
     rec = report["overall_recommendation"]
     source = report["source_confidence"]
     signal = report["candidate_signal"]
+    reasons = report.get("reasons") or []
+    scores = f"Source confidence is {source} and the candidate signal is {signal}, each from the weakest reference"
     bits = [
         f"{name} ({candidate.candidate_id}) finished reference checks with a {rec} recommendation.",
-        f"Source confidence is {source} and the candidate signal is {signal}, each from the weakest reference.",
+        scores + (f"; to review: {'; '.join(reasons)}." if reasons else "."),
     ]
-    reasons = report.get("reasons") or []
-    if reasons:
-        bits.append("To review: " + "; ".join(reasons) + ".")
-    count = len(report.get("findings") or [])
-    if count:
-        bits.append(f"The report keeps {count} findings, each tied to a transcript quote.")
-    redactions = report.get("redactions") or []
-    if redactions:
-        categories = sorted({item["category"] for item in redactions})
-        bits.append(
-            f"{len(redactions)} volunteered item{'s' if len(redactions) != 1 else ''} "
-            f"redacted: {', '.join(categories)}."
-        )
+    findings = (report.get("findings") or [])[:MAX_CITED_FINDINGS]
+    bits.extend(_cited(finding) for finding in findings)
+    if not findings:
+        bits.append("No finding was backed by a transcript quote.")
     return " ".join(bits)
 
 

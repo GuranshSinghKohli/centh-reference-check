@@ -368,10 +368,11 @@ def test_model_narrative_that_uses_the_records_name_is_kept(monkeypatch):
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setattr("app.workflow.detect_redactions", lambda transcript, allow_llm=True: [])
-    monkeypatch.setattr(llm, "draft_narrative_llm", lambda packet: "Elena Park is recommended. Dana Cole at Mercy General described steady work in the ICU.")
+    kept = "Elena Park is recommended. Dana Cole at Mercy General said she took an extra admission and still finished handoff on time."
+    monkeypatch.setattr(llm, "draft_narrative_llm", lambda packet: kept)
     with get_session() as session:
         check = _complete(session)
-        assert check.report["narrative"] == "Elena Park is recommended. Dana Cole at Mercy General described steady work in the ICU."
+        assert check.report["narrative"] == kept
 
 
 def test_name_guard_flags_only_names_outside_spelling_and_records():
