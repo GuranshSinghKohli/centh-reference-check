@@ -92,7 +92,9 @@ def _call_summary(ref: Reference, attempts: list[CallAttempt], tz_name: str | No
     else:
         outcome = "completed"
     retry = ref.scheduled_at if ref.status == "scheduled" and last.status == "failed" else None
+    spoken = next((row for row in sorted(attempts, key=lambda row: row.id or 0, reverse=True) if (row.structured_answers or {}).get("identity")), None)
     return {
+        "identity": spoken.structured_answers["identity"] if spoken else None,
         "outcome": outcome,
         "ended_reason": last.vapi_ended_reason or (last.ended_reason if last.status == "failed" else None),
         "started_at": _when(last.started_at, tz_name),

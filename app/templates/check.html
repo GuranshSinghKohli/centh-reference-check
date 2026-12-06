@@ -90,6 +90,13 @@
           </div>
           <p class="mt-2 text-sm">Claimed {{ ref.claimed_title or "—" }}, {{ ref.claimed_from or "?" }} to {{ ref.claimed_to or "?" }}. Phone {{ ref.phone or "—" }}. Email {{ ref.email or "—" }}.</p>
           {% set call = calls.get(ref.ref_id) %}
+          {% if call and call.identity %}
+            {% set who = call.identity.reference_name %}{% set org = call.identity.organization %}
+            <p class="mt-2 text-sm">
+              Name {{ who.value or "—" }}: <span class="{{ 'text-mute' if who.status == 'confirmed' else 'font-medium' }}">name {{ who.status }}</span>{% if who.spelled %} <span class="text-mute">(spelled {{ who.spelled }})</span>{% endif %}
+              · Organization {{ org.value or "—" }}: <span class="{{ 'text-mute' if org.status == 'confirmed' else 'font-medium' }}">organization {{ org.status }}</span>{% if org.spelled %} <span class="text-mute">(spelled {{ org.spelled }})</span>{% endif %}
+            </p>
+          {% endif %}
           {% if call %}
             <p class="mt-2 text-sm">
               Last call: {{ call.outcome }}{% if call.ended_reason %} · Vapi ended reason <code>{{ call.ended_reason }}</code>{% endif %}

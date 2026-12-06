@@ -287,6 +287,107 @@ def test_live_call_ignores_the_transcribers_guess_and_the_models_names(monkeypat
         assert "Donna" not in str(identity) and "Journal" not in str(identity)
 
 
+# ---- Report uses only spelled or recorded names ----
+
+import json  # noqa: E402
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+GUESSES = ["Elaina", "Donna", "Coal", "Journal"]
+
+
+def _complete(session, scenarios=("strong", "strong"), inject=False, monkeypatch=None):
+    if inject:
+        from app.llm import FindingDraft
+        from app.voice import simulate
+
+        original = simulate.build
+
+        def with_guesses(scenario, candidate, ref):
+            extract, transcript = original(scenario, candidate, ref)
+            line = "Elaina was dependable, Donna Coal at Mercy Journal told me so."
+            transcript = transcript + [{"t_seconds": 500.0, "speaker": "reference", "text": line}]
+            extract.findings = list(extract.findings) + [FindingDraft(claim="Donna Coal said Elaina was dependable.", quote=line, t_seconds=500.0, sentiment="positive")]
+            return extract, transcript
+
+        monkeypatch.setattr("app.workflow.build_simulation", with_guesses)
+    chris, dana = _refs(session)
+    for ref, scenario in zip((chris, dana), scenarios):
+        record_simulated_outcome(session, ref.ref_id, scenario)
+    check = session.get(Check, chris.check_id)
+    assert check.state == "completed", check.state
+    return check
+
+
+def test_report_rows_carry_name_and_organization_status():
+    with get_session() as session:
+        check = _complete(session, ("strong", "generic"))
+        rows = {row["name"]: row for row in check.report["references"]}
+        assert rows["Chris Hale"]["name_status"] == "confirmed"
+        assert rows["Dana Cole"]["name_status"] == "unconfirmed"
+        assert rows["Dana Cole"]["organization"] == "Mercy General"
+        assert rows["Dana Cole"]["organization_status"] == "unconfirmed"
+        check_id = check.check_id
+    from app.main import app
+
+    html = TestClient(app).get(f"/checks/{check_id}").text
+    assert "name unconfirmed" in html
+
+
+def test_report_never_contains_a_name_from_speech_to_text(monkeypatch):
+    with get_session() as session:
+        check = _complete(session, inject=True, monkeypatch=monkeypatch)
+        text = json.dumps(check.report)
+        for guess in GUESSES:
+            assert guess not in text
+        assert "[name] was dependable" in text
+        assert "Elena Park" in check.report["narrative"]
+
+
+def test_model_narrative_with_a_stray_name_is_replaced(monkeypatch):
+    from app import llm
+
+    seen = {}
+
+    def narrative(packet):
+        seen["packet"] = packet
+        return "Elaina Park is recommended, according to Donna."
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr("app.workflow.detect_redactions", lambda transcript, allow_llm=True: [])
+    monkeypatch.setattr(llm, "draft_narrative_llm", narrative)
+    with get_session() as session:
+        check = _complete(session)
+        assert "Elena Park" in seen["packet"]
+        assert "Elaina" not in check.report["narrative"] and "Donna" not in check.report["narrative"]
+        assert check.report["narrative"].startswith("Elena Park (CAN-1001)")
+
+
+def test_model_narrative_that_uses_the_records_name_is_kept(monkeypatch):
+    from app import llm
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr("app.workflow.detect_redactions", lambda transcript, allow_llm=True: [])
+    monkeypatch.setattr(llm, "draft_narrative_llm", lambda packet: "Elena Park is recommended. Dana Cole at Mercy General described steady work in the ICU.")
+    with get_session() as session:
+        check = _complete(session)
+        assert check.report["narrative"] == "Elena Park is recommended. Dana Cole at Mercy General described steady work in the ICU."
+
+
+def test_name_guard_flags_only_names_outside_spelling_and_records():
+    from app.names import foreign_names, mask_names
+
+    allowed = {"Elena Park", "Dana Cole", "Mercy General", "Sunrise Staffing"}
+    assert foreign_names("Elena Park was steady on 4 West in the ICU in March. I'd rehire her.", allowed) == []
+    assert foreign_names("She trained with Elaina and Donna at Mercy Journal.", allowed) == ["Elaina", "Donna", "Journal"]
+    near = ["Elena", "Park", "Dana", "Cole"]
+    assert mask_names("Elaina was great, Donna said so.", allowed, near) == "[name] was great, [name] said so."
+    assert mask_names("She was great on 4 West.", allowed, near) == "She was great on 4 West."
+    for sentence in ["Recalled dates do not overlap.", "Did not give a specific example.", "Recalled role does not match.",
+                     "Could not give a specific example.", "Would rehire. Called out once.", "Clear about the dates."]:
+        assert mask_names(sentence, {"Marcus Reed", "Riley Chen", "Dana Cole"}, ["Marcus", "Reed", "Riley", "Chen", "Dana", "Cole"]) == sentence
+
+
 def test_prompt_tells_the_agent_to_wait_for_unfinished_answers():
     prompt = _prompt()
     assert "Take your time" in prompt

@@ -182,6 +182,8 @@ def extract_interview_llm(transcript: list[dict], question_ids: list[str]) -> In
 def draft_narrative_llm(packet: str) -> str:
     return _parse(
         "Write a short hiring-team narrative from the supplied findings only. "
+        "Refer to the candidate by the full name given after 'Candidate:', exactly as written. "
+        "Do not name any other person or organization unless it appears after 'Reference:'. "
         "Do not change the recommendation or the scores. Do not mention health, "
         "disability, pregnancy, age, religion, race, national origin, sexual orientation, "
         "gender identity, marital status, workers' compensation, or union activity.",

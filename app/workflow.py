@@ -30,12 +30,14 @@ from app.normalize import (
     zone_from_area_code,
     zone_label,
 )
+from app.names import mask_names
 from app.report import draft_narrative, keep_findings, quote_in_transcript, recommendation_reasons
 from app.samples import sample_reply
 from app.scheduling import demo_ignores_call_window, next_window_open, slot_for_reply, within_call_hours, within_window, zone
 from app.scoring import rollup, score_signal, score_source
 from app.states import TERMINAL, open_check, record_event, transition
 from app.voice.simulate import build as build_simulation
+from app.voice.prompt import spoken_company_name
 from app.voice.spelling import verify_identity
 from app.voice.vapi import VapiError, parse_end_of_call, place_call
 
@@ -957,7 +959,13 @@ def _finalize(
             extract.recalled_title or "",
             "Recalled role does not match the title the candidate claimed.",
         )
-    kept = keep_findings(findings, clean)
+    identity = verify_identity(clean, reference_name=ref.name, organization=ref.organization)
+    allowed, near = _known_names(session, check, config, candidate)
+    allowed.update(item["value"] for item in identity.values() if item["value"])
+    kept = [
+        {**item, "claim": mask_names(item["claim"], allowed, near), "quote": mask_names(item["quote"], allowed, near)}
+        for item in keep_findings(findings, clean)
+    ]
     signal, signal_reasons = score_signal(
         red_flags=list(extract.red_flags),
         would_rehire=extract.would_rehire,
@@ -980,7 +988,7 @@ def _finalize(
         "findings": kept,
         "name_spellings": [item.model_dump() for item in extract.name_spellings],
         "unconfirmed_names": [item.name for item in extract.name_spellings if not item.confirmed],
-        "identity": verify_identity(clean, reference_name=ref.name, organization=ref.organization),
+        "identity": identity,
         "source_score": source.score,
         "source_level": source.level,
     }
@@ -993,7 +1001,7 @@ def _finalize(
         source_reasons=source.reasons,
         candidate_signal=signal,
         signal_reasons=signal_reasons,
-        findings=[{**item, "ref_id": ref.ref_id, "ref_name": ref.name} for item in kept],
+        findings=[{**item, "ref_id": ref.ref_id, "ref_name": identity["reference_name"]["value"] or ref.name} for item in kept],
         redactions=[{"category": item["category"], "t_seconds": item["t_seconds"], "ref_id": ref.ref_id} for item in redactions],
     )
     session.add(assessment)
@@ -1012,6 +1020,30 @@ def _finalize(
     if not finished:
         _refresh_schedule_state(session, check, config)
         _status_sms(session, check, candidate, config)
+
+
+def _known_names(session: Session, check: Check, config: ClientConfig, candidate: Candidate) -> tuple[set[str], list[str]]:
+    """Names from records and spelling: the only names report text may carry.
+
+    The second list holds the people whose misheard spellings should be masked anywhere in a sentence.
+    """
+    allowed = {f"{candidate.first_name} {candidate.last_name}", config.display_name, spoken_company_name(), "Centh"}
+    near = [candidate.first_name, candidate.last_name]
+    for ref in _refs(session, check.check_id):
+        allowed.update(filter(None, [ref.name, ref.organization, ref.unit]))
+        near.extend(ref.name.split())
+        attempt = _latest_attempt(session, ref.ref_id)
+        identity = ((attempt.structured_answers or {}).get("identity") if attempt else None) or {}
+        allowed.update(item["value"] for item in identity.values() if item.get("value"))
+    return allowed, near
+
+
+def _identity_of(attempt: CallAttempt | None, ref: Reference) -> dict:
+    identity = ((attempt.structured_answers or {}).get("identity") if attempt else None) or {}
+    return {
+        "reference_name": identity.get("reference_name") or {"value": ref.name, "status": "unconfirmed"},
+        "organization": identity.get("organization") or {"value": ref.organization, "status": "unconfirmed"},
+    }
 
 
 def _try_finish(session: Session, check: Check, config: ClientConfig) -> bool:
@@ -1055,11 +1087,14 @@ def _assemble_report(session: Session, check: Check, config: ClientConfig, refs:
         attempt = _latest_attempt(session, ref.ref_id)
         if assessment is None:
             continue
+        identity = _identity_of(attempt, ref)
         rows.append(
             {
                 "ref_id": ref.ref_id,
-                "name": ref.name,
-                "organization": ref.organization,
+                "name": identity["reference_name"]["value"] or ref.name,
+                "name_status": identity["reference_name"]["status"],
+                "organization": identity["organization"]["value"],
+                "organization_status": identity["organization"]["status"],
                 "source_score": assessment.source_score,
                 "source_level": assessment.source_level,
                 "source_reasons": assessment.source_reasons,
@@ -1096,7 +1131,8 @@ def _assemble_report(session: Session, check: Check, config: ClientConfig, refs:
         "findings": findings,
         "redactions": [{"category": item["category"], "t_seconds": item["t_seconds"]} for item in redactions],
     }
-    report["narrative"] = draft_narrative(candidate, report)
+    allowed, _ = _known_names(session, check, config, candidate)
+    report["narrative"] = draft_narrative(candidate, report, allowed)
     return report
 
 

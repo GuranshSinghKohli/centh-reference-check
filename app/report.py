@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 from app.guardrail import scrub_plain
+from app.names import foreign_names
 from app.models import Candidate
 from app.scoring import rollup
 
@@ -37,7 +38,10 @@ def keep_findings(findings: list[dict], transcript: list[dict]) -> list[dict]:
     return kept
 
 
-def draft_narrative(candidate: Candidate, report: dict) -> str:
+def draft_narrative(candidate: Candidate, report: dict, allowed_names=()) -> str:
+    """The model's draft is kept only if it names the candidate from records and no one we cannot vouch for."""
+    full_name = f"{candidate.first_name} {candidate.last_name}"
+    allowed = {full_name, candidate.candidate_id, *allowed_names}
     packet = _packet(candidate, report)
     if os.getenv("OPENAI_API_KEY"):
         from app.llm import draft_narrative_llm
@@ -45,7 +49,7 @@ def draft_narrative(candidate: Candidate, report: dict) -> str:
         try:
             text = draft_narrative_llm(packet)
             cleaned = scrub_plain(text)
-            if cleaned and cleaned != "[redacted]":
+            if cleaned and cleaned != "[redacted]" and full_name in cleaned and not foreign_names(cleaned, allowed):
                 return cleaned
         except Exception:
             pass
@@ -54,11 +58,15 @@ def draft_narrative(candidate: Candidate, report: dict) -> str:
 
 def _packet(candidate: Candidate, report: dict) -> str:
     lines = [
+        f"Candidate: {candidate.first_name} {candidate.last_name}",
         f"Candidate id: {candidate.candidate_id}",
         f"Recommendation: {report['overall_recommendation']}",
         f"Source confidence: {report['source_confidence']}",
         f"Candidate signal: {report['candidate_signal']}",
     ]
+    for row in report.get("references") or []:
+        org = f" at {row['organization']}" if row.get("organization") else ""
+        lines.append(f"Reference: {row['name']}{org}")
     for finding in report.get("findings") or []:
         lines.append(f"- {finding['claim']} (at {finding['t_seconds']}s)")
     return "\n".join(lines)
