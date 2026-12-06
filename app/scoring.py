@@ -185,10 +185,11 @@ def score_signal(
     return "positive", reasons
 
 
-def rollup(levels: list[str], signals: list[str]) -> tuple[str, str, str]:
+def rollup(levels: list[str], signals: list[str], mixed_result: str = "clear") -> tuple[str, str, str]:
     if not levels or not signals:
         raise ValueError("rollup needs at least one reference")
     source = min(levels, key=lambda item: LEVEL_RANK[item])
     signal = min(signals, key=lambda item: SIGNAL_RANK[item])
-    recommendation = "review" if "low" in levels or "concerning" in signals else "clear"
+    review = "low" in levels or "concerning" in signals or (signal == "mixed" and mixed_result == "review")
+    recommendation = "review" if review else "clear"
     return source, signal, recommendation

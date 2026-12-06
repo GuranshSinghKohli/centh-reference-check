@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -72,6 +73,7 @@ class ClientConfig(BaseModel):
     questions: list[Question]
     ats: AtsConfig
     confidence: ConfidenceThresholds = Field(default_factory=ConfidenceThresholds)
+    mixed_signal: Literal["clear", "review"] = "clear"
 
     @model_validator(mode="after")
     def unique_questions(self) -> "ClientConfig":

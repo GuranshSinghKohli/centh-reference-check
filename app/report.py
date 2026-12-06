@@ -117,6 +117,8 @@ def _packet(candidate: Candidate, report: dict) -> str:
         lines.append(f"Reference: {row['name']}{org}")
     for finding in report.get("findings") or []:
         lines.append(f"- {finding['claim']} (at {finding['t_seconds']}s)")
+    if report.get("signal_rule"):
+        lines.append(f"Client rule: {report['signal_rule']}")
     return "\n".join(lines)
 
 
@@ -131,6 +133,8 @@ def _local_narrative(candidate: Candidate, report: dict) -> str:
         f"{name} ({candidate.candidate_id}) finished reference checks with a {rec} recommendation.",
         scores + (f"; to review: {'; '.join(reasons)}." if reasons else "."),
     ]
+    if report.get("signal_rule"):
+        bits.append(report["signal_rule"])
     findings = (report.get("findings") or [])[:MAX_CITED_FINDINGS]
     bits.extend(_cited(finding) for finding in findings)
     if not findings:
@@ -158,5 +162,18 @@ def recommendation_reasons(reference_rows: list[dict]) -> list[str]:
     return reasons
 
 
-def apply_rollup(levels: list[str], signals: list[str]) -> tuple[str, str, str]:
-    return rollup(levels, signals)
+def signal_rule(reference_rows: list[dict], client_name: str, mixed_result: str) -> str:
+    """Which client rule decided a mixed signal, so a Clear next to 'mixed' is never a mystery."""
+    mixed = [row for row in reference_rows if row["candidate_signal"] == "mixed"]
+    if not mixed:
+        return ""
+    who = "; ".join(
+        f"{row['name']} gave a mixed signal" + (f" ({', '.join(row.get('signal_reasons') or [])})" if row.get("signal_reasons") else "")
+        for row in mixed
+    )
+    rule = f"{client_name} sends a mixed signal to review" if mixed_result == "review" else f"{client_name} clears a mixed signal when nothing else needs review"
+    return f"{who}. {rule}."
+
+
+def apply_rollup(levels: list[str], signals: list[str], mixed_result: str = "clear") -> tuple[str, str, str]:
+    return rollup(levels, signals, mixed_result)

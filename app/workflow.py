@@ -33,7 +33,7 @@ from app.normalize import (
 )
 from app.display import display_quote, display_text
 from app.names import mask_names
-from app.report import draft_narrative, keep_findings, quote_in_transcript, recommendation_reasons
+from app.report import draft_narrative, keep_findings, quote_in_transcript, recommendation_reasons, signal_rule
 from app.samples import sample_reply
 from app.scheduling import demo_ignores_call_window, next_window_open, slot_for_reply, within_call_hours, within_window, zone
 from app.scoring import percent_of_achievable, rollup, score_signal, score_source
@@ -1319,10 +1319,14 @@ def _assemble_report(session: Session, check: Check, config: ClientConfig, refs:
     source, signal, recommendation = rollup(
         [row["source_level"] for row in rows],
         [row["candidate_signal"] for row in rows],
+        config.mixed_signal,
     )
     if any("mismatch" in (row["name_status"], row["organization_status"]) or row["reference_ring"] for row in rows):
         recommendation = "review"
     reasons = recommendation_reasons(rows)
+    rule = signal_rule(rows, config.display_name, config.mixed_signal)
+    if rule and config.mixed_signal == "review":
+        reasons.append(rule.split(". ")[0])
     candidate = _require_candidate(session, check.candidate_id)
     report = {
         "narrative": "",
@@ -1330,6 +1334,7 @@ def _assemble_report(session: Session, check: Check, config: ClientConfig, refs:
         "candidate_signal": signal,
         "overall_recommendation": recommendation,
         "reasons": reasons,
+        "signal_rule": rule,
         "references": rows,
         "findings": findings,
         "redactions": [{"category": item["category"], "t_seconds": item["t_seconds"]} for item in redactions],

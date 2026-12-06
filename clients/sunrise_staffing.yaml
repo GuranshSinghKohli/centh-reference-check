@@ -41,3 +41,5 @@ ats:
 confidence:
   high_min: 70
   medium_min: 40
+# What a mixed candidate signal (hesitant or generic, no red flag) does to the result: clear or review.
+mixed_signal: clear
