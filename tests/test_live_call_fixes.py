@@ -459,7 +459,7 @@ def test_now_inside_the_window_gets_calling_you_now_without_a_time():
         chris = _refs_in_two_zones(session)["Chris Hale"]
         handle_reference_message(session, chris.ref_id, "now")
         text = _last_text(session, chris)
-        assert text.startswith("Great — calling you now.")
+        assert text.startswith("Great, Chris — calling you now.")
         assert "AM" not in text and "PM" not in text
 
 

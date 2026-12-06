@@ -58,7 +58,7 @@ Open http://localhost:3000/candidates.
 
    For a second run the same day, use `0163` / `0164` and `demo2` in place of `0161` / `0162` and `demo1`. Reusing a number or email from an earlier check is flagged as a reference ring and sends the check to Review.
 
-3. Two reference texts arrive, Chris's first and Dana's second. A reply from the test phone answers the most recent text still waiting, so your first `now` goes to Dana and your second to Chris. Reply `now`, wait for "Great — calling you now.", then reply `now` again. Calls go one at a time, Dana first.
+3. Two reference texts arrive, Chris's first and Dana's second. Both land on the one test phone, so put the first name in the reply: send `Dana now`, wait for "Great, Dana — calling you now.", then send `Chris now`. (A reply with no name answers the most recent text still waiting.) Calls go one at a time, Dana first. On each call, answer as the person named in the greeting.
 
    > "The texts are in each reference's own time zone: 303 is Denver, so it says Mountain time and that it came from their area code."
 

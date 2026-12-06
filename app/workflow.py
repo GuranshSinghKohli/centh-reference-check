@@ -168,7 +168,7 @@ def handle_inbound_sms(session: Session, from_number: str, body: str) -> None:
     if check_match:
         handle_candidate_message(session, check_match.group(1), body, from_number)
         return
-    conversation = _open_conversation(session, from_number)
+    conversation = _open_conversation(session, from_number, body)
     if conversation is None:
         raise LookupError("No open conversation is waiting for a reply from this number.")
     check_id, party = conversation
@@ -178,8 +178,11 @@ def handle_inbound_sms(session: Session, from_number: str, body: str) -> None:
         handle_reference_message(session, party, body, from_number)
 
 
-def _open_conversation(session: Session, from_number: str | None) -> tuple[str, str] | None:
-    """Most recent outbound SMS to this number whose party still owes a reply."""
+def _open_conversation(session: Session, from_number: str | None, body: str = "") -> tuple[str, str] | None:
+    """Most recent outbound SMS to this number whose party still owes a reply.
+
+    Every text goes to the one test phone, so a reply that names another waiting reference ("Dana, now") goes to them.
+    """
     sender = normalize_phone(from_number)
     if not sender:
         return None
@@ -188,6 +191,7 @@ def _open_conversation(session: Session, from_number: str | None) -> tuple[str, 
         .where(Message.direction == "outbound", Message.channel == "sms")
         .order_by(Message.created_at.desc(), Message.id.desc())
     ).all()
+    waiting: list[tuple[str, Reference | None]] = []
     for message in outbound:
         addresses = {normalize_phone(message.address_sent_to), normalize_phone(message.intended_address)}
         if sender not in addresses:
@@ -197,12 +201,24 @@ def _open_conversation(session: Session, from_number: str | None) -> tuple[str, 
             continue
         if message.party == "candidate":
             if check.state == "awaiting_references":
-                return check.check_id, "candidate"
+                waiting.append((check.check_id, None))
             continue
         ref = session.get(Reference, message.party)
         if ref is not None and ref.status == "contacted" and check.state not in TERMINAL:
-            return check.check_id, ref.ref_id
-    return None
+            waiting.append((check.check_id, ref))
+    if not waiting:
+        return None
+    check_id, ref = waiting[0]
+    if ref is None:
+        return check_id, "candidate"
+    named = [(cid, other) for cid, other in waiting if other is not None and _names_reference(body, other)]
+    check_id, ref = named[0] if named else (check_id, ref)
+    return check_id, ref.ref_id
+
+
+def _names_reference(body: str, ref: Reference) -> bool:
+    first = ref.name.split()[0] if ref.name.split() else ""
+    return len(first) >= 2 and re.search(rf"\b{re.escape(first)}\b", body, re.I) is not None
 
 
 def handle_candidate_message(session: Session, check_id: str, body: str, from_number: str | None = None) -> None:
@@ -286,7 +302,7 @@ def handle_reference_message(session: Session, ref_id: str, body: str, from_numb
 
 def _schedule_text(when, reason: str, candidate: Candidate, ref: Reference) -> str:
     if reason == "call_me_now":
-        return "Great — calling you now."
+        return f"Great, {ref.name.split()[0]} — calling you now."
     tz_name = effective_zone(candidate, ref)
     source = "from your area code" if zone_from_area_code(ref.phone) == tz_name else "the candidate's time zone"
     text = f"Scheduled. We will call around {_format_local(when, tz_name)} ({zone_label(tz_name)} time, {source})"

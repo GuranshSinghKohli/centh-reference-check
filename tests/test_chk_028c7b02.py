@@ -102,3 +102,51 @@ def test_hanging_up_after_every_question_was_answered_completes_the_reference(sa
         assert session.get(Reference, chris.ref_id).status == "completed"
         start_call(session, dana.ref_id, force=True)
     assert saturday[-1]["reference_name"] == "Dana Cole" and saturday[-1]["resume"] is None
+
+
+# ---- Replies from the shared test phone ----
+
+
+def _texted_in_order(session):
+    from sqlmodel import select
+
+    from app.models import Message
+    from tests.test_live_call_fixes import _refs_in_two_zones
+
+    refs = {ref.ref_id: ref for ref in _refs_in_two_zones(session).values()}
+    texts = session.exec(select(Message).where(Message.direction == "outbound").order_by(Message.id)).all()
+    return [refs[message.party] for message in texts if message.party in refs]
+
+
+def test_a_plain_reply_still_goes_to_the_most_recently_texted_reference():
+    from app.channels.sms import test_phone
+    from app.workflow import handle_inbound_sms
+
+    with get_session() as session:
+        first, last = _texted_in_order(session)
+        handle_inbound_sms(session, test_phone(), "Now")
+        assert session.get(Reference, last.ref_id).status == "scheduled"
+        assert session.get(Reference, first.ref_id).status == "contacted"
+
+
+def test_a_reply_that_names_a_waiting_reference_goes_to_that_reference():
+    from app.channels.sms import test_phone
+    from app.workflow import handle_inbound_sms
+
+    with get_session() as session:
+        first, last = _texted_in_order(session)
+        handle_inbound_sms(session, test_phone(), f"{first.name.split()[0]} here, now works")
+        assert session.get(Reference, first.ref_id).status == "scheduled"
+        assert session.get(Reference, last.ref_id).status == "contacted"
+
+
+def test_calling_you_now_names_the_reference_being_called():
+    from tests.test_live_call_fixes import _last_text
+
+    from app.channels.sms import test_phone
+    from app.workflow import handle_inbound_sms
+
+    with get_session() as session:
+        first, last = _texted_in_order(session)
+        handle_inbound_sms(session, test_phone(), "now")
+        assert _last_text(session, last).startswith(f"Great, {last.name.split()[0]} — calling you now.")
