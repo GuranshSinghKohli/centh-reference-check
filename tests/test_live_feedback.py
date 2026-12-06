@@ -91,3 +91,48 @@ def test_report_text_shows_centh(live_call):
         finding = attempt.structured_answers["findings"][0]
         assert finding["claim"] == "The Centh assistant confirmed the relationship."
         assert finding["quote"] == "Hi Dana, this is an AI assistant from Centh."
+
+
+# ---- 2. The reference's own title is not the candidate's claim ----
+
+LIVE_REPLY = (
+    "1) Dana Cole, charge nurse (my supervisor) at Mercy General, Feb 2024 to Nov 2025, 202-555-7311, dana@mercygeneral.org\n"
+    "2) Chris Hale, coworker on 4 West, same hospital, Jun 2024 to Sep 2025, 202-555-7411"
+)
+
+
+def _as_the_live_model_read_it():
+    return llm.ExtractedReferenceList(
+        references=[
+            llm.ExtractedReference(name="Dana Cole", phone="202-555-7311", email="dana@mercygeneral.org", relationship="", is_supervisor=True, organization="Mercy General", claimed_title="charge nurse", claimed_from="Feb 2024", claimed_to="Nov 2025"),
+            llm.ExtractedReference(name="Chris Hale", phone="202-555-7411", relationship="coworker", organization="Mercy General", unit="4 West", claimed_from="Jun 2024", claimed_to="Sep 2025"),
+        ]
+    )
+
+
+def test_supervisor_title_in_the_reply_becomes_the_references_own_title():
+    from app.workflow import reference_roles
+
+    roles = reference_roles(LIVE_REPLY, "Dana Cole")
+    assert roles == {"relationship": "supervisor", "reference_title": "charge nurse", "is_supervisor": True}
+    assert reference_roles(LIVE_REPLY, "Chris Hale") == {"relationship": "coworker", "reference_title": None, "is_supervisor": False}
+
+
+def test_live_reply_stores_relationship_title_and_supervisor_correctly(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(llm, "extract_references_llm", lambda body: _as_the_live_model_read_it())
+    with get_session() as session:
+        check, (chris, dana) = _refs(session, reply=LIVE_REPLY)
+        assert (dana.relationship, dana.reference_title, dana.is_supervisor) == ("supervisor", "charge nurse", True)
+        assert dana.claimed_title is None
+        assert (chris.relationship, chris.reference_title, chris.is_supervisor, chris.unit) == ("coworker", None, False, "4 West")
+        assert chris.claimed_title is None
+
+
+def test_extraction_prompt_separates_the_references_title_from_the_candidates():
+    from app.llm import extract_references_llm
+    import inspect
+
+    source = inspect.getsource(extract_references_llm)
+    assert "reference_title" in source and "claimed_title" in source
+    assert "reference_title" in llm.ExtractedReference.model_fields

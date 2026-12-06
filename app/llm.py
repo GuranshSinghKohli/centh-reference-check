@@ -16,6 +16,7 @@ class ExtractedReference(BaseModel):
     is_supervisor: bool = False
     organization: str | None = None
     unit: str | None = None
+    reference_title: str | None = None
     claimed_title: str | None = None
     claimed_from: str | None = None
     claimed_to: str | None = None
@@ -152,6 +153,11 @@ def extract_references_llm(body: str) -> ExtractedReferenceList:
     return _parse(
         "Extract reference contacts from a candidate SMS. "
         "A supervisor is someone who managed the candidate. "
+        "relationship is how the person relates to the candidate (supervisor, manager, coworker, preceptor). "
+        "reference_title is the reference's own job title, e.g. 'Dana Cole, charge nurse (my supervisor)' gives "
+        "reference_title='charge nurse', relationship='supervisor', is_supervisor=true. "
+        "claimed_title is only a title the candidate says they themselves held; never put the reference's "
+        "title there, and leave it null when the candidate states none. "
         "Dates should stay as written. Copy phone numbers exactly as written and never invent one; "
         "use an empty string when a person has no phone. "
         "organization is the employer (a hospital, clinic, agency, or company). A unit, ward, floor, or "

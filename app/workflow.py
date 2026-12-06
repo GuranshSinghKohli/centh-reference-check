@@ -712,7 +712,7 @@ def _extract_references(session: Session, check: Check, body: str) -> ExtractedR
     except LLMError as exc:
         record_event(session, check.check_id, "llm_fallback", {"task": "reference_extraction", "error": str(exc)})
         return ruled
-    checked = [_grounded(item, body) for item in extracted.references]
+    checked = [_with_roles(_grounded(item, body), body) for item in extracted.references]
     record_event(
         session,
         check.check_id,
@@ -775,6 +775,47 @@ def _resolve_organizations(items: list[ExtractedReference]) -> list[ExtractedRef
     return resolved
 
 
+_RELATIONSHIPS = {
+    "supervisor": True, "manager": True, "nurse manager": True, "boss": True, "director": True, "team lead": True,
+    "lead": True, "coworker": False, "co-worker": False, "colleague": False, "peer": False, "preceptor": False,
+    "mentor": False, "teammate": False,
+}
+
+
+def reference_roles(body: str, name: str) -> dict | None:
+    """Read 'Name, charge nurse (my supervisor)' from the candidate's own words."""
+    match = re.search(rf"{re.escape(name)}\s*,\s*(?P<head>[^,\n]+)", body, re.I)
+    if not match:
+        return None
+    head = re.split(r"\s+(?:at|on|in|from)\s+", match.group("head").strip(), maxsplit=1, flags=re.I)[0]
+    noted = re.search(r"\((?:(?:my|her|his|their|the)\s+)?(?P<rel>[^)]+)\)", head)
+    title = re.sub(r"\([^)]*\)", "", head).strip(" -") or None
+    relationship = noted.group("rel").strip().lower() if noted else None
+    if title and title.lower().removeprefix("my ").strip() in _RELATIONSHIPS:
+        relationship, title = relationship or title.lower().removeprefix("my ").strip(), None
+    if relationship is None and title is None:
+        return None
+    return {
+        "relationship": relationship,
+        "reference_title": title,
+        "is_supervisor": _RELATIONSHIPS.get(relationship or "", False),
+    }
+
+
+def _with_roles(item: ExtractedReference, body: str) -> ExtractedReference:
+    """The model has put the reference's own title in claimed_title; the candidate's words decide."""
+    roles = reference_roles(body, item.name)
+    if not roles:
+        return item
+    update = {key: value for key, value in roles.items() if value is not None and key != "is_supervisor"}
+    if roles["relationship"] is not None:
+        update["is_supervisor"] = roles["is_supervisor"] or ("supervis" in roles["relationship"])
+    title = (update.get("reference_title") or item.reference_title or "").lower()
+    if title and (item.claimed_title or "").strip().lower() == title:
+        update["claimed_title"] = None
+    return item.model_copy(update=update)
+
+
 def _grounded(item: ExtractedReference, body: str) -> ExtractedReference:
     """Keep a phone or email only if it is in the candidate's own words."""
     digits = re.sub(r"\D", "", body)
@@ -803,6 +844,7 @@ def _store_references(session: Session, check: Check, candidate: Candidate, extr
             is_supervisor=item.is_supervisor,
             organization=item.organization,
             unit=item.unit,
+            reference_title=item.reference_title,
             claimed_title=item.claimed_title,
             claimed_from=item.claimed_from,
             claimed_to=item.claimed_to,
