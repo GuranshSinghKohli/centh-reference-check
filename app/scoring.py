@@ -36,6 +36,7 @@ PENALTIES = [
     ("recall", "Could not recall dates or title", -20, "could not recall"),
     ("self_contact", "Reference contact matches the candidate", -40, "reference contact matches the candidate"),
     ("ring", "Reference contact used across candidates", -30, "reference contact is used across candidates"),
+    ("identity", "Identity does not match the candidate's listing", -40, "identity does not match"),
 ]
 MISSES = {"dates": "recalled dates do not overlap", "title": "recalled title does not match"}
 
@@ -91,6 +92,7 @@ def score_source(
     concrete_examples: int,
     equals_candidate_contact: bool,
     reference_ring: bool,
+    identity_mismatch: bool = False,
     high_min: int = 70,
     medium_min: int = 40,
 ) -> SourceScore:
@@ -138,6 +140,9 @@ def score_source(
     if reference_ring:
         score -= 30
         reasons.append("-30 reference contact is used across candidates")
+    if identity_mismatch:
+        score -= 40
+        reasons.append("-40 identity does not match the candidate's listing")
 
     bounded = max(0, min(100, score))
     return SourceScore(

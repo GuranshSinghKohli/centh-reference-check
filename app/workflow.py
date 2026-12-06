@@ -1007,6 +1007,10 @@ def _finalize(
         _flag(check, "self_contact")
     if ring:
         _flag(check, "reference_ring")
+    identity = verify_identity(clean, reference_name=ref.name, organization=ref.organization)
+    mismatch = any(item["status"] == "mismatch" for item in identity.values())
+    if mismatch:
+        _flag(check, "identity_mismatch")
     source = score_source(
         relationship_confirmed=extract.relationship_confirmed,
         claimed_from=ref.claimed_from,
@@ -1020,6 +1024,7 @@ def _finalize(
         concrete_examples=example_count,
         equals_candidate_contact=equals,
         reference_ring=ring,
+        identity_mismatch=mismatch,
         high_min=config.confidence.high_min,
         medium_min=config.confidence.medium_min,
     )
@@ -1037,7 +1042,6 @@ def _finalize(
             extract.recalled_title or "",
             TITLE_MISMATCH_CLAIM,
         )
-    identity = verify_identity(clean, reference_name=ref.name, organization=ref.organization)
     allowed, near = _known_names(session, check, config, candidate)
     allowed.update(item["value"] for item in identity.values() if item["value"])
     kept = [
@@ -1084,7 +1088,7 @@ def _finalize(
         source_reasons=source.reasons,
         candidate_signal=signal,
         signal_reasons=signal_reasons,
-        findings=[{**item, "ref_id": ref.ref_id, "ref_name": identity["reference_name"]["value"] or ref.name} for item in kept],
+        findings=[{**item, "ref_id": ref.ref_id, "ref_name": _listed_name(identity, ref)} for item in kept],
         redactions=[{"category": item["category"], "t_seconds": item["t_seconds"], "ref_id": ref.ref_id} for item in redactions],
     )
     session.add(assessment)
@@ -1119,6 +1123,12 @@ def _known_names(session: Session, check: Check, config: ClientConfig, candidate
         identity = ((attempt.structured_answers or {}).get("identity") if attempt else None) or {}
         allowed.update(item["value"] for item in identity.values() if item.get("value"))
     return allowed, near
+
+
+def _listed_name(identity: dict, ref: Reference) -> str:
+    """The spelled name when it confirms the listing; the candidate's listing when the spelling contradicts it."""
+    item = identity["reference_name"]
+    return ref.name if item["status"] == "mismatch" else item["value"] or ref.name
 
 
 def _identity_of(attempt: CallAttempt | None, ref: Reference) -> dict:
@@ -1174,10 +1184,12 @@ def _assemble_report(session: Session, check: Check, config: ClientConfig, refs:
         rows.append(
             {
                 "ref_id": ref.ref_id,
-                "name": identity["reference_name"]["value"] or ref.name,
+                "name": _listed_name(identity, ref),
                 "name_status": identity["reference_name"]["status"],
-                "organization": identity["organization"]["value"],
+                "organization": ref.organization if identity["organization"]["status"] == "mismatch" else identity["organization"]["value"],
                 "organization_status": identity["organization"]["status"],
+                "spelled_name": identity["reference_name"]["value"] if identity["reference_name"]["status"] == "mismatch" else None,
+                "spelled_organization": identity["organization"]["value"] if identity["organization"]["status"] == "mismatch" else None,
                 "source_score": assessment.source_score,
                 "source_achievable": assessment.source_achievable or 100,
                 "source_percent": percent_of_achievable(assessment.source_score, assessment.source_achievable),
@@ -1205,6 +1217,8 @@ def _assemble_report(session: Session, check: Check, config: ClientConfig, refs:
         [row["source_level"] for row in rows],
         [row["candidate_signal"] for row in rows],
     )
+    if any("mismatch" in (row["name_status"], row["organization_status"]) for row in rows):
+        recommendation = "review"
     reasons = recommendation_reasons(rows)
     candidate = _require_candidate(session, check.candidate_id)
     report = {

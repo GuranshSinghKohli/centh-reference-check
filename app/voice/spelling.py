@@ -34,6 +34,10 @@ def _tokens(text: str) -> list[str]:
 
 def _words_from_letters(text: str) -> list[str]:
     """Group spelled letters into words. Anything that is not a letter ends the current word."""
+    # "D A N A, C O L E": commas between runs of letters are word breaks. "D, A, N, A" spells one word.
+    chunks = [chunk for chunk in text.split(",") if chunk.strip()]
+    if len(chunks) > 1 and all(sum(len(token) == 1 for token in _tokens(chunk)) >= 2 for chunk in chunks):
+        return [word for chunk in chunks for word in _words_from_letters(chunk)]
     tokens = _tokens(text)
     words: list[str] = []
     current = ""
@@ -146,16 +150,45 @@ def _answer(transcript: list[dict], ask: re.Pattern, record: str | None) -> tupl
     return name, confirmed
 
 
+def _edit_distance(a: str, b: str) -> int:
+    previous = list(range(len(b) + 1))
+    for i, left in enumerate(a, 1):
+        current = [i]
+        for j, right in enumerate(b, 1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (left != right)))
+        previous = current
+    return previous[-1]
+
+
+def close_to_records(spelled: str, record: str) -> bool:
+    """A typo (one edit per five letters, at least one) or the listing inside a longer spelling, or the reverse."""
+    a, b = _letters(spelled), _letters(record)
+    if not a or not b:
+        return False
+    shorter, longer = sorted((a, b), key=len)
+    if len(shorter) >= 4 and shorter in longer:
+        return True
+    return _edit_distance(a, b) <= max(1, len(b) // 5)
+
+
 def _identity_item(transcript: list[dict], ask: re.Pattern, record: str | None) -> dict:
     name, confirmed = _answer(transcript, ask, record)
     if name is None:
         return {"value": record or None, "spelled": None, "source": "records" if record else None, "status": "unconfirmed"}
-    matches = bool(record) and _letters(name) == _letters(record)
+    exact = bool(record) and _letters(name) == _letters(record)
+    close = not exact and bool(record) and close_to_records(name, record)
+    if exact or close:
+        return {
+            "value": record,
+            "spelled": _spelled_form(name),
+            "source": "spelled_matches_records" if exact else "spelled_close_to_records",
+            "status": "confirmed",
+        }
     return {
-        "value": record if matches else name,
+        "value": name,
         "spelled": _spelled_form(name),
-        "source": "spelled_matches_records" if matches else "spelled",
-        "status": "confirmed" if matches or confirmed else "unconfirmed",
+        "source": "spelled",
+        "status": "mismatch" if confirmed and record else "confirmed" if confirmed else "unconfirmed",
     }
 
 

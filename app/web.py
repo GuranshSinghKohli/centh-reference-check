@@ -55,6 +55,7 @@ SCENARIOS = [
     ("concerning", "Patient-safety concern, would not rehire"),
     ("protected", "Reference volunteers medical information"),
     ("generic", "Hesitant and generic"),
+    ("identity", "Strong answers, but name and organization do not match"),
     ("failed", "No answer"),
 ]
 

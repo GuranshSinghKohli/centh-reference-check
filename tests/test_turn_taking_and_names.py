@@ -186,22 +186,25 @@ def test_a_correction_after_the_read_back_wins():
     assert identity["reference_name"]["status"] == "confirmed"
 
 
-@pytest.mark.parametrize("record, letters, expected", [("Dana Cole", "D A N A C O L E", "Dana Cole"), ("Dana Cole", "D A N A K O H L", "Dana Kohl")])
-def test_yes_followed_by_the_full_spelling_again_confirms_it(record, letters, expected):
+@pytest.mark.parametrize(
+    "record, letters, expected, status",
+    [("Dana Cole", "D A N A C O L E", "Dana Cole", "confirmed"), ("Dana Cole", "D A N A K O H L", "Dana Kohl", "mismatch")],
+)
+def test_yes_followed_by_the_full_spelling_again_confirms_it(record, letters, expected, status):
     from app.voice.spelling import verify_identity
 
     transcript = [_line(0, "agent", SPELL_NAME), _line(3, "reference", letters), _line(6, "agent", "So that's it, correct?"), _line(9, "reference", f"Yes, that's {letters}.")]
     item = verify_identity(transcript, reference_name=record, organization=None)["reference_name"]
-    assert (item["value"], item["status"]) == (expected, "confirmed")
+    assert (item["value"], item["status"]) == (expected, status)
 
 
-def test_a_spelling_that_differs_from_records_is_kept_and_needs_the_read_back():
+def test_a_confirmed_spelling_that_differs_from_records_is_kept_as_a_mismatch():
     from app.voice.spelling import verify_identity
 
     confirmed = _call([_line(8, "reference", "D A N A, K O H L"), _line(14, "agent", "So that's D-A-N-A, K-O-H-L, correct?"), _line(17, "reference", "Yep.")], [])
     silent = _call([_line(8, "reference", "D A N A, K O H L")], [])
     assert verify_identity(confirmed, reference_name="Dana Cole", organization=None)["reference_name"] == {
-        "value": "Dana Kohl", "spelled": "D-A-N-A K-O-H-L", "source": "spelled", "status": "confirmed"}
+        "value": "Dana Kohl", "spelled": "D-A-N-A K-O-H-L", "source": "spelled", "status": "mismatch"}
     assert verify_identity(silent, reference_name="Dana Cole", organization=None)["reference_name"]["status"] == "unconfirmed"
 
 

@@ -45,7 +45,7 @@
         <p class="mt-3 text-sm text-mute">State reason: {{ check.state_reason.replace('_', ' ') }}</p>
       {% endif %}
       {% if check.flags %}
-        <p class="mt-2 text-sm">Flags: {{ check.flags | join(', ') }}</p>
+        <p class="mt-2 text-sm">Flags: {% for flag in check.flags %}<span class="{{ 'font-medium text-red-800' if flag == 'identity_mismatch' else '' }}">{{ flag.replace('_', ' ') }}</span>{% if not loop.last %}, {% endif %}{% endfor %}</p>
       {% endif %}
     </article>
     <article class="bg-card border border-rule p-5 text-sm">
@@ -102,8 +102,8 @@
           {% if call and call.identity %}
             {% set who = call.identity.reference_name %}{% set org = call.identity.organization %}
             <p class="mt-2 text-sm">
-              Name {{ who.value or "—" }}: <span class="{{ 'text-mute' if who.status == 'confirmed' else 'font-medium' }}">name {{ who.status }}</span>{% if who.spelled %} <span class="text-mute">(spelled {{ who.spelled }})</span>{% endif %}
-              · Organization {{ org.value or "—" }}: <span class="{{ 'text-mute' if org.status == 'confirmed' else 'font-medium' }}">organization {{ org.status }}</span>{% if org.spelled %} <span class="text-mute">(spelled {{ org.spelled }})</span>{% endif %}
+              Name {{ who.value or "—" }}: <span class="{{ 'text-mute' if who.status == 'confirmed' else 'font-medium text-red-800' if who.status == 'mismatch' else 'font-medium' }}">name {{ who.status }}</span>{% if who.spelled %} <span class="text-mute">(spelled {{ who.spelled }}{% if who.status == 'mismatch' %}; candidate listed {{ ref.name }}{% endif %})</span>{% endif %}
+              · Organization {{ org.value or "—" }}: <span class="{{ 'text-mute' if org.status == 'confirmed' else 'font-medium text-red-800' if org.status == 'mismatch' else 'font-medium' }}">organization {{ org.status }}</span>{% if org.spelled %} <span class="text-mute">(spelled {{ org.spelled }}{% if org.status == 'mismatch' %}; candidate listed {{ ref.organization or "none" }}{% endif %})</span>{% endif %}
             </p>
           {% endif %}
           {% if call %}

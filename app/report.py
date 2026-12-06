@@ -141,6 +141,13 @@ def _local_narrative(candidate: Candidate, report: dict) -> str:
 def recommendation_reasons(reference_rows: list[dict]) -> list[str]:
     reasons = []
     for row in reference_rows:
+        spelled = [
+            f"spelled {row[spelled_key]}, listed as {row[listed_key] or 'nothing'}"
+            for status_key, spelled_key, listed_key in (("name_status", "spelled_name", "name"), ("organization_status", "spelled_organization", "organization"))
+            if row.get(status_key) == "mismatch"
+        ]
+        if spelled:
+            reasons.append(f"{row['name']}'s identity does not match the candidate's listing ({'; '.join(spelled)})")
         if row["source_level"] == "low":
             reasons.append(f"{row['name']} is a low-confidence source")
         if row["candidate_signal"] == "concerning":
