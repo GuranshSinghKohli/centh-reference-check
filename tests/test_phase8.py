@@ -723,10 +723,20 @@ def test_demo_script_stays_simulated_when_env_is_live(tmp_path):
     import subprocess
     import sys
 
+    from tests.test_isolation import OFFLINE_DEMO
+
     root = Path(__file__).resolve().parent.parent
-    env = {**os.environ, "MESSAGING_MODE": "live", "TWILIO_ACCOUNT_SID": "AC" + "a" * 32, "TWILIO_AUTH_TOKEN": "b" * 32, "TWILIO_FROM_NUMBER": "+12025550188", "DATABASE_URL": f"sqlite:///{tmp_path / 'live.db'}"}
-    result = subprocess.run([sys.executable, "scripts/demo.py"], cwd=root, env=env, capture_output=True, text=True, timeout=120)
+    env = {
+        **os.environ,
+        "MESSAGING_MODE": "live",
+        "TWILIO_ACCOUNT_SID": "AC" + "a" * 32,
+        "TWILIO_AUTH_TOKEN": "b" * 32,
+        "TWILIO_FROM_NUMBER": "+12025550188",
+        "DATABASE_URL": f"sqlite:///{tmp_path / 'live.db'}",
+        "DEMO_DATABASE": str(tmp_path / "demo.db"),
+    }
+    result = subprocess.run([sys.executable, "-c", OFFLINE_DEMO], cwd=root, env=env, capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stderr
     assert not (tmp_path / "live.db").exists()
-    statuses = {row[0] for row in sqlite3.connect(root / "data" / "refcheck.db").execute("select distinct status from messages where direction = 'outbound'")}
+    statuses = {row[0] for row in sqlite3.connect(tmp_path / "demo.db").execute("select distinct status from messages where direction = 'outbound'")}
     assert statuses == {"simulated"}

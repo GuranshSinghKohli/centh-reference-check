@@ -13,7 +13,8 @@ sys.path.insert(0, str(ROOT))
 load_dotenv(ROOT / ".env")
 # The demo seeds dozens of messages; it must never send them for real or write into a live database.
 os.environ["MESSAGING_MODE"] = "simulated"
-os.environ["DATABASE_URL"] = f"sqlite:///{ROOT / 'data' / 'refcheck.db'}"
+DATABASE = Path(os.getenv("DEMO_DATABASE") or ROOT / "data" / "refcheck.db")
+os.environ["DATABASE_URL"] = f"sqlite:///{DATABASE}"
 # A recent weekday morning, so stage times stay in the past when the desk is opened later.
 os.environ["REFCHECK_NOW"] = "2026-12-04T15:00:00+00:00"
 os.environ.setdefault("TEST_PHONE", "+15555550199")
@@ -53,9 +54,8 @@ def _finish(session, client_id: str, candidate_id: str, scenario: str) -> None:
 
 
 def main() -> None:
-    database = ROOT / "data" / "refcheck.db"
-    if database.exists():
-        database.unlink()
+    if DATABASE.exists():
+        DATABASE.unlink()
     reset_db()
     init_db()
     with get_session() as session:
