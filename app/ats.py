@@ -33,6 +33,8 @@ def build_payload(config: ClientConfig, check: Check, candidate: Candidate) -> d
         return {
             "entity": "Candidate",
             "id": candidate.candidate_id,
+            "firstName": candidate.first_name,
+            "lastName": candidate.last_name,
             "status": status,
             "customText1": check.overall_recommendation,
             "customText2": check.source_confidence,
@@ -46,6 +48,7 @@ def build_payload(config: ClientConfig, check: Check, candidate: Candidate) -> d
         return {
             "vendor": "centh",
             "workerId": candidate.candidate_id,
+            "workerName": f"{candidate.first_name} {candidate.last_name}".strip(),
             "assignmentStatus": (
                 "references_complete" if check.state == "completed" else "references_needs_review"
             ),

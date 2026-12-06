@@ -42,6 +42,103 @@ def test_clear_button_posts_to_the_endpoint_and_returns_to_the_inbox(store):
     assert json.loads(store.read_text()) == []
 
 
+# ---- Readable inbox ----
+
+VMS = {
+    "vendor": "centh",
+    "workerId": "CAN-1001",
+    "workerName": "Elena Park",
+    "assignmentStatus": "references_complete",
+    "compliance": {"referenceCheck": {"recommendation": "clear", "sourceConfidence": "high", "candidateSignal": "positive", "supervisorConfirmed": True, "checkId": "CHK-0A1B2C3D"}},
+    "comments": "Elena Park finished reference checks with a clear recommendation.",
+    "event": "completed",
+}
+NAMED_BULLHORN = {**BULLHORN, "firstName": "Marcus", "lastName": "Lee", "customText1": "review", "customText2": "low", "customText3": "mixed", "comments": "Needs a <b>look</b>"}
+
+
+def _cards(client, query=""):
+    import re
+
+    page = client.get("/" + (f"?q={query}" if query else "")).text
+    return page, re.findall(r"<article class=\"card\".*?</article>", page, re.S)
+
+
+def test_bullhorn_update_reads_as_a_card(store, monkeypatch):
+    monkeypatch.setenv("DASHBOARD_URL", "http://localhost:3000")
+    client = TestClient(app)
+    client.post("/updates", json=NAMED_BULLHORN)
+    _, (card,) = _cards(client)
+    assert "Bullhorn" in card and "Marcus Lee" in card and "CAN-1004" in card
+    assert "Needs review" in card
+    assert "Result: review" in card and "Source: low" in card and "Signal: mixed" in card
+    assert '<time class="when" datetime="20' in card and " UTC</time>" in card
+    assert 'href="http://localhost:3000/checks/CHK-E7AAECBF"' in card
+    assert "<details>" in card and "<summary>Raw JSON</summary>" in card and "&quot;customText1&quot;" in card
+    assert "<b>look</b>" not in card and "&lt;b&gt;look&lt;/b&gt;" in card
+
+
+def test_vms_update_reads_its_nested_reference_check(store):
+    client = TestClient(app)
+    client.post("/updates", json=VMS)
+    _, (card,) = _cards(client)
+    assert "VMS" in card and "Elena Park" in card and "CAN-1001" in card and "Completed" in card
+    assert "Result: clear" in card and "Source: high" in card and "Signal: positive" in card
+    assert "/checks/CHK-0A1B2C3D" in card
+
+
+def test_update_without_scores_or_name_still_reads(store):
+    client = TestClient(app)
+    client.post("/updates", json={**BULLHORN, "comments": "not_enough_references"})
+    _, (card,) = _cards(client)
+    assert "<h2>CAN-1004</h2>" in card and "Result: none" in card
+    assert '<p class="comments">Not enough references</p>' in card
+
+
+def test_cards_are_newest_first(store):
+    client = TestClient(app)
+    client.post("/updates", json=VMS)
+    client.post("/updates", json=NAMED_BULLHORN)
+    _, cards = _cards(client)
+    assert "Marcus Lee" in cards[0] and "Elena Park" in cards[1]
+
+
+@pytest.mark.parametrize("query", ["CAN-1001", "elena", "chk-0a1b"])
+def test_filter_by_candidate_name_id_or_check(store, query):
+    client = TestClient(app)
+    client.post("/updates", json=VMS)
+    client.post("/updates", json=NAMED_BULLHORN)
+    page, cards = _cards(client, query)
+    assert len(cards) == 1 and "Elena Park" in cards[0]
+    assert "Showing 1 of 2" in page
+    assert f'value="{query}"' in page
+
+
+def test_filter_with_no_match_says_so(store):
+    client = TestClient(app)
+    client.post("/updates", json=VMS)
+    page, cards = _cards(client, "CAN-9999")
+    assert cards == [] and "No updates match" in page
+
+
+def test_updates_saved_before_receipt_times_still_show(store):
+    store.write_text(json.dumps([VMS]))
+    _, (card,) = _cards(TestClient(app))
+    assert "Elena Park" in card and "Received before times were recorded" in card
+
+
+def test_engine_payloads_carry_the_candidate_name():
+    from app.ats import build_payload
+    from app.client_config import load_client
+    from app.models import Candidate, Check
+
+    candidate = Candidate(candidate_id="CAN-1001", first_name="Elena", last_name="Park")
+    check = Check(check_id="CHK-0A1B2C3D", client_id="sunrise_staffing", candidate_id="CAN-1001", state="completed")
+    bullhorn = build_payload(load_client("sunrise_staffing"), check, candidate)
+    assert (bullhorn["firstName"], bullhorn["lastName"]) == ("Elena", "Park")
+    vms = build_payload(load_client("metro_health_vms"), check, candidate)
+    assert vms["workerName"] == "Elena Park"
+
+
 def test_ats_endpoint_comes_from_the_client_file_unless_mock_ats_url_is_set(monkeypatch):
     from app.ats import ats_endpoint
     from app.client_config import load_client
