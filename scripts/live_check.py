@@ -20,8 +20,17 @@ from sqlmodel import select  # noqa: E402
 
 from app.channels.sms import messaging_mode, test_phone  # noqa: E402
 from app.db import get_session, init_db  # noqa: E402
-from app.models import Check, Message  # noqa: E402
+from app.client_config import load_client  # noqa: E402
+from app.models import Candidate, Check, Message  # noqa: E402
 from app.workflow import import_workbook  # noqa: E402
+
+
+def _without_a_check(session, client_id: str, limit: int = 5) -> list[str]:
+    """Candidates in a stage this client checks who have no check here yet, as 'CAN-1004 (Name)'."""
+    stages = load_client(client_id).eligible_stages
+    taken = {row.candidate_id for row in session.exec(select(Check).where(Check.client_id == client_id)).all()}
+    people = sorted(session.exec(select(Candidate)).all(), key=lambda person: person.candidate_id)
+    return [f"{p.candidate_id} ({p.first_name} {p.last_name})" for p in people if p.hiring_stage in stages and p.candidate_id not in taken][:limit]
 
 
 def main(argv: list[str]) -> int:
@@ -38,12 +47,14 @@ def main(argv: list[str]) -> int:
             return 1
         check = sorted(rows, key=lambda row: row.created_at)[-1]
         if summary["checks_started"] == 0:
-            print(f"{candidate_id} already has check {check.check_id} ({check.state}); cancel it on the desk to start again.")
+            print(f"No new check started: {candidate_id} already has {check.check_id} ({check.state}). Cancel it on the desk to start again.")
+            spare = _without_a_check(session, client_id)
+            print(f"Candidates at {client_id} with no check yet: {', '.join(spare)}" if spare else f"Every eligible candidate at {client_id} already has a check.")
         else:
             print(f"Started {check.check_id} for {candidate_id} at {client_id}: {check.state} {check.state_reason or ''}".rstrip())
-        first = session.exec(select(Message).where(Message.check_id == check.check_id, Message.direction == "outbound")).first()
-        if first:
-            print(f"First message: {first.channel} to {first.address_sent_to} ({first.status}), intended {first.intended_address}")
+            first = session.exec(select(Message).where(Message.check_id == check.check_id, Message.direction == "outbound")).first()
+            if first:
+                print(f"First message: {first.channel} to {first.address_sent_to} ({first.status}), intended {first.intended_address}")
     print(f"MESSAGING_MODE={messaging_mode()}, TEST_PHONE={test_phone()}")
     print(f"Desk: http://127.0.0.1:{os.getenv('PORT', '8000')}/checks/{check.check_id}")
     return 0

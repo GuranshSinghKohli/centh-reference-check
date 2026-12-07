@@ -110,7 +110,7 @@ function CheckDetailBody({ data }: { data: CheckDetail }) {
         )}
       </section>
 
-      <Evidence findings={data.findings} redactions={data.redactions} unconfirmed={data.unconfirmed_names} references={data.references} />
+      <Evidence findings={data.findings} positive={data.positive_evidence} redactions={data.redactions} unconfirmed={data.unconfirmed_names} references={data.references} />
 
       <div className="grid gap-6 xl:grid-cols-5">
         <MessageThread messages={data.messages} className="xl:col-span-3" />

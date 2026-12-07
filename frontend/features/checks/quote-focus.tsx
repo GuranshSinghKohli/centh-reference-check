@@ -12,11 +12,13 @@ export interface QuoteTarget {
   nonce: number;
 }
 
-const QuoteFocus = createContext<{ target: QuoteTarget | null; focus: (finding: Finding) => void }>({ target: null, focus: () => {} });
+type Quoted = Pick<Finding, "ref_id" | "quote" | "t_seconds">;
+
+const QuoteFocus = createContext<{ target: QuoteTarget | null; focus: (finding: Quoted) => void }>({ target: null, focus: () => {} });
 
 export function QuoteFocusProvider({ children }: { children: ReactNode }) {
   const [target, setTarget] = useState<QuoteTarget | null>(null);
-  const focus = useCallback((finding: Finding) => {
+  const focus = useCallback((finding: Quoted) => {
     if (finding.ref_id) setTarget({ refId: finding.ref_id, quote: finding.quote, t: finding.t_seconds, nonce: Date.now() });
   }, []);
   const value = useMemo(() => ({ target, focus }), [target, focus]);

@@ -1,16 +1,16 @@
 # QA report
 
-Generated 2026-12-06 18:28 by `python scripts/qa_run.py`. Simulated messaging, a temp SQLite file per case, and the fake clock (`REFCHECK_NOW`, starting Wed Dec 9 2026, 10:00 AM Eastern). No SMS, calls, model calls, live database or live ATS inbox.
+Generated 2026-12-06 21:16 by `python scripts/qa_run.py`. Simulated messaging, a temp SQLite file per case, and the fake clock (`REFCHECK_NOW`, starting Wed Dec 9 2026, 10:00 AM Eastern). No SMS, calls, model calls, live database or live ATS inbox.
 
 ## Summary
 
-- **77 cases: 77 pass, 0 fail.**
+- **85 cases: 85 pass, 0 fail.**
 - First run: 38 failed; 38 of them fixed and now pass.
 - Not fixed by choice: 7 behaviours, listed at the end with the reason.
 
 | Area | Cases | Pass | Fail | Failed on first run |
 |---|---|---|---|---|
-| A. Scheduling | 38 | 38 | 0 | 34 |
+| A. Scheduling | 46 | 46 | 0 | 34 |
 | B. Candidate collection | 15 | 15 | 0 | 2 |
 | C. Workbook data quirks | 11 | 11 | 0 | 0 |
 | D. Calls | 9 | 9 | 0 | 1 |
@@ -48,6 +48,14 @@ Generated 2026-12-06 18:28 by `python scripts/qa_run.py`. Simulated messaging, a
 | can't talk this week | "can't talk this week" (now Wed 10:00 EST) | call Mon Dec 14 09:00 EST; fires exactly then; SMS has ['Mon Dec 14, 9:00 AM EST', 'next week'] | call Mon Dec 14 09:00 EST; exact; SMS: Scheduled. We will call around Mon Dec 14, 9:00 AM EST (Eastern time, from your area code). We read that as next week: Mon Dec 14, 9:00 AM, the start of our calling hours. | PASS | FAIL → fixed |
 | call next week | "call next week" (now Wed 10:00 EST) | call Mon Dec 14 09:00 EST; fires exactly then; SMS has ['Mon Dec 14, 9:00 AM EST', 'next week'] | call Mon Dec 14 09:00 EST; exact; SMS: Scheduled. We will call around Mon Dec 14, 9:00 AM EST (Eastern time, from your area code). We read that as next week: Mon Dec 14, 9:00 AM, the start of our calling hours. | PASS | FAIL → fixed |
 | reschedule replaces the job and the old time never fires | "Dana 3pm", then "actually make it 4pm" | one job at Wed 16:00; nothing at 15:00; exactly one call | job Wed Dec 9 16:00 EST; calls at 15:00: 0; 16:00: exact; total calls 1; SMS: Scheduled. We will call around Wed Dec 9, 4:00 PM EST (Eastern time, from your area code). | PASS | FAIL → fixed |
+| reschedule 9pm to 8:53pm (live CHK-417E7063) | "9pm", then "Can I reschedule 9pm call to 8:53pm" | call Wed Dec 9 20:53 EST; SMS has ['Scheduled', '8:53 PM'] | call Wed Dec 9 20:53 EST; SMS: Scheduled. We will call around Wed Dec 9, 8:53 PM EST (Eastern time, from your area code). | PASS | new |
+| move it from 3 to 4pm | "3pm", then "move it from 3 to 4pm" | call Wed Dec 9 16:00 EST; SMS has ['Scheduled', '4:00 PM'] | call Wed Dec 9 16:00 EST; SMS: Scheduled. We will call around Wed Dec 9, 4:00 PM EST (Eastern time, from your area code). | PASS | new |
+| not 2pm, 3pm please | "2pm", then "not 2pm, 3pm please" | call Wed Dec 9 15:00 EST; SMS has ['Scheduled', '3:00 PM'] | call Wed Dec 9 15:00 EST; SMS: Scheduled. We will call around Wed Dec 9, 3:00 PM EST (Eastern time, from your area code). | PASS | new |
+| change my 10am to 11:30 | "10am", then "change my 10am to 11:30" | call Wed Dec 9 11:30 EST; SMS has ['Scheduled', '11:30 AM'] | call Wed Dec 9 11:30 EST; SMS: Scheduled. We will call around Wed Dec 9, 11:30 AM EST (Eastern time, from your area code). | PASS | new |
+| change my 10am to 11:30, booked tomorrow | "tomorrow 10am", then "change my 10am to 11:30" | call Thu Dec 10 11:30 EST; SMS has ['Thu Dec 10, 11:30 AM'] | call Thu Dec 10 11:30 EST; SMS: Scheduled. We will call around Thu Dec 10, 11:30 AM EST (Eastern time, from your area code). | PASS | new |
+| 3pm again leaves the booking | "3pm", then "3pm is fine" | call unchanged at Wed Dec 9 15:00 EST; SMS has ['Still booked for Wed Dec 9, 3:00 PM EST'] | call Wed Dec 9 15:00 EST; SMS: Still booked for Wed Dec 9, 3:00 PM EST (Eastern time, from your area code). Reply with another time to change it. | PASS | new |
+| old time named as the new one | "9pm", then "can we do 9pm instead of 8:53" | call unchanged at Wed Dec 9 21:00 EST; SMS has ['Still booked for', '9:00 PM'] | call Wed Dec 9 21:00 EST; SMS: Still booked for Wed Dec 9, 9:00 PM EST (Eastern time, from your area code). Reply with another time to change it. | PASS | new |
+| two times with no cue asks which one and books nothing | "3pm or 8:53pm" (nothing booked yet) | no booking; SMS "Did you mean 8:53 PM?" | status contacted; SMS: Did you mean 8:53 PM? Reply with just the time you want. | PASS | new |
 | don't call me | "don't call me" | reference declined; no call; no further texts to the reference; check back to awaiting_references asking the candidate | status declined; calls 0; texts to reference after reply 0; check awaiting_references (need_replacement); candidate SMS: Hi Elena, Sunrise Staffing is completing your reference check. Please reply with | PASS | pass |
 | don\u2019t call me | "don’t call me" | reference declined; no call; no further texts to the reference; check back to awaiting_references asking the candidate | status declined; calls 0; texts to reference after reply 0; check awaiting_references (need_replacement); candidate SMS: Hi Elena, Sunrise Staffing is completing your reference check. Please reply with | PASS | FAIL → fixed |
 | stop | "stop" | reference declined; no call; no further texts to the reference; check back to awaiting_references asking the candidate | status declined; calls 0; texts to reference after reply 0; check awaiting_references (need_replacement); candidate SMS: Hi Elena, Sunrise Staffing is completing your reference check. Please reply with | PASS | pass |

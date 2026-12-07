@@ -194,6 +194,15 @@ export interface Finding {
   verify: string[];
 }
 
+/** A verified quote behind a good result: an example the reference told, or their yes to rehire. */
+export interface PositiveEvidence {
+  ref_id: string;
+  ref_name: string;
+  kind: "example" | "rehire";
+  quote: string;
+  t_seconds: number;
+}
+
 export interface Redaction {
   ref_id: string | null;
   category: string;
@@ -259,6 +268,7 @@ export interface CheckDetail {
   events: EventRow[];
   references: ReferenceDetail[];
   findings: Finding[];
+  positive_evidence: PositiveEvidence[];
   redactions: Redaction[];
   unconfirmed_names: UnconfirmedName[];
   messages: MessageRow[];

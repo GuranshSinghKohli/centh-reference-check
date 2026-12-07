@@ -1,0 +1,127 @@
+[
+ {
+  "t_seconds": 1.809,
+  "speaker": "agent",
+  "text": "Hi. May I speak with Mark Lee? I'm an AI assistant from calling on behalf of Sunrise Staffing about a reference for Jamie Singh."
+ },
+ {
+  "t_seconds": 14.549,
+  "speaker": "agent",
+  "text": "Are you still there?"
+ },
+ {
+  "t_seconds": 19.65,
+  "speaker": "reference",
+  "text": "Yep. Please not."
+ },
+ {
+  "t_seconds": 22.919,
+  "speaker": "agent",
+  "text": "Thank you. This call is recorded. Is now a good time to talk?"
+ },
+ {
+  "t_seconds": 27.49,
+  "speaker": "reference",
+  "text": "Yes. That's fine."
+ },
+ {
+  "t_seconds": 31.069,
+  "speaker": "agent",
+  "text": "Could you please tell me your full name?"
+ },
+ {
+  "t_seconds": 34.4,
+  "speaker": "reference",
+  "text": "So my full name is Mark Lee. With Lakeside Hospital."
+ },
+ {
+  "t_seconds": 41.209,
+  "speaker": "agent",
+  "text": "Thank you. What is the name of the organization where you work together?"
+ },
+ {
+  "t_seconds": 46.670001953125,
+  "speaker": "reference",
+  "text": "It's Lakeside Hospital."
+ },
+ {
+  "t_seconds": 51.649,
+  "speaker": "agent",
+  "text": "Thank you. When did you work together? Please provide a month and year for the start and end."
+ },
+ {
+  "t_seconds": 57.4600029296875,
+  "speaker": "reference",
+  "text": "January 20 24 to August 20 25,"
+ },
+ {
+  "t_seconds": 63.038998046875,
+  "speaker": "agent",
+  "text": "Thank you. What was Jamie Singh's role while you worked together?"
+ },
+ {
+  "t_seconds": 69.03001000976562,
+  "speaker": "reference",
+  "text": "He was a physical therapist on the inpatient rehab unit."
+ },
+ {
+  "t_seconds": 77.80900610351563,
+  "speaker": "agent",
+  "text": "Did you supervised Jamie Singh, did someone else?"
+ },
+ {
+  "t_seconds": 83.12,
+  "speaker": "reference",
+  "text": "I was team is direct supervisor. I'm a senior physical therapist."
+ },
+ {
+  "t_seconds": 92.92898999023437,
+  "speaker": "agent",
+  "text": "How reliable were they with attendance? Callouts, and showing up ready for a shift? Could you please give 1 specific shift or week as an example?"
+ },
+ {
+  "t_seconds": 105.879,
+  "speaker": "agent",
+  "text": "Are you still there?"
+ },
+ {
+  "t_seconds": 107.61,
+  "speaker": "reference",
+  "text": "Yeah. Can you hear me?"
+ },
+ {
+  "t_seconds": 110.839,
+  "speaker": "agent",
+  "text": "Yes. I can hear you. You please provide 1 specific shift or week as an example of Jamie Singh's reliability with attendance, callouts, and showing up ready for a shift?"
+ },
+ {
+  "t_seconds": 120.6300048828125,
+  "speaker": "reference",
+  "text": "Yeah. That is, like, on deep terminal. Mister Shipton came in during the storm as well when the hospital required. Him."
+ },
+ {
+  "t_seconds": 133.309,
+  "speaker": "agent",
+  "text": "Thank you. Would you work with Jamie Singh again or rehire them into the same kind of role?"
+ },
+ {
+  "t_seconds": 138.98,
+  "speaker": "reference",
+  "text": "Absolutely. I would love to hear them."
+ },
+ {
+  "t_seconds": 144.499,
+  "speaker": "agent",
+  "text": "What should a hiring manager know about working with Jamie Singh day to day? Could you provide a concrete situation involving other staff or a supervisor?"
+ },
+ {
+  "t_seconds": 153.08,
+  "speaker": "reference",
+  "text": "Yep. Sure. Jamie built a balance program for a stroke patient who went from a to a cane in 6 weeks."
+ },
+ {
+  "t_seconds": 165.14,
+  "speaker": "agent",
+  "text": "Goodbye."
+ }
+]

@@ -306,10 +306,13 @@ def test_local_narrative_cites_each_claim_from_a_quoted_finding():
 
 
 def test_local_narrative_says_when_no_finding_was_quoted():
+    """A concern with no quote is not stated; a clean report says nothing was raised rather than sounding like a failure."""
     from app.report import draft_narrative
 
     text = draft_narrative(_priya(), {**_busy_report(), "findings": []})
-    assert _sentences(text)[-1] == "No finding was backed by a transcript quote."
+    assert _sentences(text)[-1] == "No concern was backed by a transcript quote."
+    clean = {**_busy_report(), "findings": [], "reasons": [], "candidate_signal": "positive", "overall_recommendation": "clear", "source_confidence": "high"}
+    assert _sentences(draft_narrative(_priya(), clean))[-1] == "No concerns were raised."
 
 
 def test_model_narrative_with_a_claim_no_finding_supports_is_replaced(monkeypatch):

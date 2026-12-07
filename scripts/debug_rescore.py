@@ -58,7 +58,7 @@ def main() -> int:
     from app import db, llm
     from app.client_config import load_client
     from app.examples import detect_examples
-    from app.models import CallAttempt, Check, Event, Reference, ReferenceAssessment
+    from app.models import CallAttempt, Candidate, Check, Event, Reference, ReferenceAssessment
     from app.report import QUOTE_MATCH, quote_match
     from app.scoring import PENALTIES, RULES, score_breakdown
     from app.supervision import supervision_said
@@ -146,7 +146,8 @@ def main() -> int:
             for row in score_breakdown(assessment.source_reasons):
                 reason = next((r for r in assessment.source_reasons if texts[row["id"]] in r.lower()), row.get("note") or "not earned: no reason recorded")
                 print(f"    {row['id']:14} {row['earned']:>4}/{row['possible']:<3} {row['status']:15} {reason}")
-            said = supervision_said(transcript)
+            candidate = session.get(Candidate, session.get(Check, check_id).candidate_id)
+            said = supervision_said(transcript, f"{candidate.first_name} {candidate.last_name}")
             print(f"\n  supervisor: transcript says {said}; model says {extract_result.supervisor_confirmed}; credited {attempt.supervisor_confirmed}")
             identity = verify_identity(transcript, reference_name=ref.name, organization=ref.organization)
             heard = _replies(transcript, ASK_SAY_NAME) + _replies(transcript, GREETING, first_only=True)

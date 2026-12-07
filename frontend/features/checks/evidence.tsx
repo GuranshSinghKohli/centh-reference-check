@@ -5,7 +5,7 @@ import { ChevronRight, EyeOff, TextSearch, TriangleAlert } from "lucide-react";
 import { Panel } from "@/components/panel";
 import { Pill } from "@/components/status";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import type { AtsUpdate, Finding, MessageRow, Redaction, ReferenceDetail, UnconfirmedName } from "@/lib/api";
+import type { AtsUpdate, Finding, MessageRow, PositiveEvidence, Redaction, ReferenceDetail, UnconfirmedName } from "@/lib/api";
 import { atsLabel, clock, humanize, localDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -17,11 +17,25 @@ const FIELD_LABEL: Record<UnconfirmedName["field"], string> = {
   mentioned_name: "name mentioned on the call",
 };
 
-export function Evidence({ findings, redactions, unconfirmed, references }: { findings: Finding[]; redactions: Redaction[]; unconfirmed: UnconfirmedName[]; references: ReferenceDetail[] }) {
+const POSITIVE_LABEL: Record<PositiveEvidence["kind"], string> = { example: "Example", rehire: "Would rehire" };
+
+export function Evidence({
+  findings,
+  positive = [],
+  redactions,
+  unconfirmed,
+  references,
+}: {
+  findings: Finding[];
+  positive?: PositiveEvidence[];
+  redactions: Redaction[];
+  unconfirmed: UnconfirmedName[];
+  references: ReferenceDetail[];
+}) {
   const nameOf = (refId: string | null) => references.find((ref) => ref.ref_id === refId)?.name;
   const hasTranscript = (refId: string | null) => !!references.find((ref) => ref.ref_id === refId)?.transcript.length;
   const { focus } = useQuoteFocus();
-  const empty = findings.length === 0 && redactions.length === 0 && unconfirmed.length === 0;
+  const empty = findings.length === 0 && positive.length === 0 && redactions.length === 0 && unconfirmed.length === 0;
   return (
     <Panel id="evidence" title="Evidence" description="Every finding is tied to the words that support it.">
       {empty ? (
@@ -66,6 +80,38 @@ export function Evidence({ findings, redactions, unconfirmed, references }: { fi
                 );
               })}
             </ul>
+          )}
+          {positive.length > 0 && (
+            <div>
+              <h3 className="text-xs font-medium text-muted-foreground">Strongest positive evidence</h3>
+              <ul className="mt-1 divide-y">
+                {positive.map((item, index) => {
+                  const linked = hasTranscript(item.ref_id);
+                  return (
+                    <li key={index} className="py-3 last:pb-0">
+                      <blockquote className="border-l border-teal/50 pl-3 text-sm text-foreground/90">&ldquo;{item.quote}&rdquo;</blockquote>
+                      <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-muted-foreground">
+                        <span>{item.ref_name}</span>
+                        <span aria-hidden>·</span>
+                        <span className="font-mono tabular">{clock(item.t_seconds)}</span>
+                        <span aria-hidden>·</span>
+                        <span>{POSITIVE_LABEL[item.kind]}</span>
+                        {linked && (
+                          <button
+                            type="button"
+                            onClick={() => focus(item)}
+                            className="ml-auto inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium text-teal transition-colors hover:bg-teal-soft"
+                          >
+                            <TextSearch className="size-3.5" aria-hidden />
+                            Show in transcript
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           )}
           {redactions.length > 0 && (
             <div className="rounded-lg border border-dashed px-4 py-3">

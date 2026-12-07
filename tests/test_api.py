@@ -126,7 +126,7 @@ def test_check_detail_shape():
     body = client.get(f"/api/checks/{check_id}").json()
     assert set(body) == {
         "check", "candidate", "client", "window_open", "zone_name", "sample_reply", "stages", "spans", "events",
-        "references", "findings", "redactions", "unconfirmed_names", "messages", "ats_updates",
+        "references", "findings", "positive_evidence", "redactions", "unconfirmed_names", "messages", "ats_updates",
     }
     assert body["check"]["overall_recommendation"] == "clear" and body["check"]["terminal"] is True
     assert body["check"]["narrative"].startswith("Elena Park")
@@ -145,6 +145,17 @@ def test_check_detail_shape():
     assert {m["party_label"] for m in body["messages"]} >= {"Candidate"}
     assert all(m["address_sent_to"] == "+15555550199" for m in body["messages"] if m["direction"] == "outbound")
     assert body["ats_updates"][0]["event"] == "completed" and body["ats_updates"][0]["payload"]["entity"] == "Candidate"
+
+
+def test_check_detail_shows_positive_evidence_quoted_from_the_transcript():
+    check_id = _finish("CAN-1001", "strong")
+    body = client.get(f"/api/checks/{check_id}").json()
+    evidence = body["positive_evidence"]
+    assert {item["kind"] for item in evidence} == {"example", "rehire"}
+    lines = {ref["ref_id"]: [line["text"] for line in ref["transcript"]] for ref in body["references"]}
+    for item in evidence:
+        assert item["ref_name"] and isinstance(item["t_seconds"], float)
+        assert any(item["quote"] in text or text in item["quote"] for text in lines[item["ref_id"]])
 
 
 def test_check_detail_unknown_id_is_a_clear_404():

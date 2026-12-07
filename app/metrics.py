@@ -19,7 +19,9 @@ def stage_spans(events: list[Event], moment: datetime) -> list[dict]:
         if not state:
             continue
         start = event.created_at
-        end = changes[index + 1].created_at if index + 1 < len(changes) else moment
+        last = index + 1 == len(changes)
+        # A finished check is not still spending time in its final state.
+        end = start if last and state in TERMINAL else moment if last else changes[index + 1].created_at
         spans.append(
             {
                 "state": state,

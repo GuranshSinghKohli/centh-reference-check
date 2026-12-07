@@ -7,7 +7,7 @@ import logging
 import os
 import re
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -39,9 +39,9 @@ from app.display import display_quote, display_text
 from app.names import mask_names
 from app.examples import count_examples
 from app.supervision import supervisor_confirmed
-from app.report import draft_narrative, keep_findings, recommendation_reasons, signal_rule
+from app.report import draft_narrative, keep_findings, locate_quote, recommendation_reasons, signal_rule
 from app.samples import sample_reply
-from app.scheduling import demo_ignores_call_window, interpret_reply, next_window_open, slot_for_reply, within_call_hours, within_window, zone
+from app.scheduling import AmbiguousTime, demo_ignores_call_window, interpret_reply, next_window_open, slot_for_reply, within_call_hours, within_window, zone
 from app.scoring import percent_of_achievable, rollup, score_signal, score_source
 from app.states import TERMINAL, open_check, record_event, transition
 from app.voice.simulate import build as build_simulation
@@ -344,9 +344,21 @@ def handle_reference_message(session: Session, ref_id: str, body: str, from_numb
     stated_zone = _stated_zone(body)
     if stated_zone:
         ref.time_zone = stated_zone
+    booked = ref.scheduled_at if ref.status == "scheduled" else None
     try:
-        slot = interpret_reply(body, effective_zone(candidate, ref), config.call_window, now())
+        slot = interpret_reply(body, effective_zone(candidate, ref), config.call_window, now(), current=booked)
         when, reason = slot.when, slot.reason
+    except AmbiguousTime as unclear:
+        send_sms(
+            session,
+            check_id=check.check_id,
+            party=ref.ref_id,
+            intended_address=ref.phone,
+            body=f"Did you mean {unclear.guess}? Reply with just the time you want. check:{check.check_id} ref:{ref.ref_id}",
+        )
+        record_event(session, check.check_id, "reply_time_ambiguous", {"ref_id": ref.ref_id, "guess": unclear.guess})
+        session.commit()
+        return
     except ValueError:
         ref.contact_attempts += 1
         session.add(ref)
@@ -374,14 +386,20 @@ def handle_reference_message(session: Session, ref_id: str, body: str, from_numb
         check_id=check.check_id,
         party=ref.ref_id,
         intended_address=ref.phone,
-        body=f"{_schedule_text(when, reason, candidate, ref, note=slot.note, stated=bool(stated_zone), window=config.call_window)} check:{check.check_id} ref:{ref.ref_id}",
+        body=f"{_schedule_text(when, reason, candidate, ref, note=slot.note, stated=bool(stated_zone), window=config.call_window, unchanged=_same_minute(booked, when))} check:{check.check_id} ref:{ref.ref_id}",
     )
     record_event(session, check.check_id, "call_scheduled", {"ref_id": ref.ref_id, "at": when.isoformat(), "reason": reason})
     _refresh_schedule_state(session, check, config)
     session.commit()
 
 
-def _schedule_text(when, reason: str, candidate: Candidate, ref: Reference, *, note: str | None = None, stated: bool = False, window=None) -> str:
+def _same_minute(booked: datetime | None, when: datetime) -> bool:
+    return booked is not None and as_utc(booked).replace(second=0, microsecond=0) == as_utc(when).replace(second=0, microsecond=0)
+
+
+def _schedule_text(
+    when, reason: str, candidate: Candidate, ref: Reference, *, note: str | None = None, stated: bool = False, window=None, unchanged: bool = False
+) -> str:
     if reason == "call_me_now":
         return f"Great, {ref.name.split()[0]} — calling you now."
     tz_name = effective_zone(candidate, ref)
@@ -389,6 +407,8 @@ def _schedule_text(when, reason: str, candidate: Candidate, ref: Reference, *, n
         source = "the time zone you gave"
     else:
         source = "from your area code" if zone_from_area_code(ref.phone) == tz_name else "the candidate's time zone"
+    if unchanged:
+        return f"Still booked for {_format_local(when, tz_name)} ({zone_label(tz_name)} time, {source}). Reply with another time to change it."
     text = f"Scheduled. We will call around {_format_local(when, tz_name)} ({zone_label(tz_name)} time, {source})"
     if reason in {"next_window", "moved_into_window"}:
         text += ", the earliest time in our calling hours"
@@ -1309,6 +1329,40 @@ def _finalize(
 
 
 EXTRACTION_INCOMPLETE = "extraction incomplete, kept previous answers"
+REHIRE_QUESTION = re.compile(r"\brehire\b|\bwork with .{0,40}\bagain\b", re.I)
+MAX_POSITIVE_EXAMPLES = 3
+
+
+def positive_evidence(extract: InterviewExtract, clean: list[dict]) -> list[dict]:
+    """The strongest good words on the call: its verified examples and a yes to rehire, each quoted from the
+    redacted transcript so a clean report still shows what it rests on."""
+    items: list[dict] = []
+    seen: set[str] = set()
+    for example in extract.concrete_examples:
+        quote = locate_quote(example.quote, clean)
+        if quote is None or "[redacted]" in quote or quote.lower() in seen:
+            continue
+        seen.add(quote.lower())
+        items.append({"kind": "example", "quote": quote, "t_seconds": _said_at(quote, clean, example.t_seconds)})
+    items = items[:MAX_POSITIVE_EXAMPLES]
+    if extract.would_rehire == "yes":
+        for index, line in enumerate(clean):
+            if line.get("speaker") != "agent" or not REHIRE_QUESTION.search(line.get("text") or ""):
+                continue
+            reply = next((later for later in clean[index + 1 :] if later.get("speaker") == "reference"), None)
+            text = (reply or {}).get("text") or ""
+            if text.strip() and "[redacted]" not in text:
+                items.append({"kind": "rehire", "quote": text, "t_seconds": float(reply.get("t_seconds") or 0)})
+            break
+    return items
+
+
+def _said_at(quote: str, transcript: list[dict], fallback: float) -> float:
+    wanted = " ".join(re.findall(r"[a-z0-9]+", quote.lower()))[:40]
+    for line in transcript:
+        if line.get("speaker") == "reference" and wanted and wanted in " ".join(re.findall(r"[a-z0-9]+", (line.get("text") or "").lower())):
+            return float(line.get("t_seconds") or 0)
+    return float(fallback or 0)
 
 
 def _reference_spoke(transcript: list[dict]) -> bool:
@@ -1364,7 +1418,7 @@ def _score_call(
     clean = scrub_transcript(transcript, redactions)
     findings = [item.model_dump() for item in extract.findings]
     example_count = count_examples([item.quote for item in extract.concrete_examples], transcript)
-    supervisor = supervisor_confirmed(transcript)
+    supervisor = supervisor_confirmed(transcript, f"{candidate.first_name} {candidate.last_name}")
     equals, ring = _contact_risk(session, ref, candidate)
     if equals:
         _flag(check, "self_contact")
@@ -1423,6 +1477,9 @@ def _score_call(
             for item in keep_findings(usable, clean)
         ]
 
+    positive = [
+        {**item, "quote": mask_names(item["quote"], allowed, near)} for item in positive_evidence(extract, clean)
+    ]
     kept = shown(findings)
     if _reference_spoke(transcript) and not kept and previous.get("findings"):
         kept = shown(previous["findings"])
@@ -1448,6 +1505,7 @@ def _score_call(
         "mostly_generic": extract.mostly_generic,
         "answers": answers,
         "findings": kept,
+        "evidence": positive,
         "extraction_note": note,
         "name_spellings": [item.model_dump() for item in extract.name_spellings],
         "unconfirmed_names": [item.name for item in extract.name_spellings if not item.confirmed],

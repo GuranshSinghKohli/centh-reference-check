@@ -94,6 +94,59 @@ def _parse_clock_detail(text: str) -> tuple[int, int, bool] | None:
     return hour, minute, assumed
 
 
+_CLOCK = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?(?![\d/])", re.I)
+# Words before a time that make it the one wanted ("to 8:53pm", "make it 4") or the one being replaced ("from 3", "not 2pm").
+_TARGET_BEFORE = re.compile(r"(?:\bto|\bmake it|\binstead(?! of))\s*(?:at\s*|around\s*)?$", re.I)
+_TARGET_AFTER = re.compile(r"^\s*(?:instead|please)\b", re.I)
+_OLD_BEFORE = re.compile(r"(?:\bfrom|\bnot|\binstead of|\bmy|\bthe)\s*(?:at\s*)?$", re.I)
+_TIME_WORD_BEFORE = re.compile(r"(?:\bat|\bto|\bfrom|\bby|\baround|\babout|\bnot|\bmake it|\bmy|\bthe|\bor|\buntil|\btill)\s*$", re.I)
+
+
+class AmbiguousTime(ValueError):
+    """A reply with several times and nothing saying which one is wanted."""
+
+    def __init__(self, guess: str):
+        super().__init__(f"ambiguous time, maybe {guess}")
+        self.guess = guess
+
+
+def _pick_clock(text: str, current: tuple[int, int] | None = None) -> tuple[int, int, bool, str, bool] | None:
+    """(hour, minute, assumed_pm, words, several) for the time the reply asks for; `several` when it named others.
+
+    With several times, the wanted one follows "to", "make it" or comes with "instead"; one after "from" or "not",
+    or one equal to the current booking, is the time being replaced."""
+    matches = [match for match in _CLOCK.finditer(text) if _parse_clock_detail(match.group(0))]
+    if not matches:
+        return None
+    if len(matches) > 1:
+        timelike = [match for match in matches if match.group(2) or match.group(3) or _TIME_WORD_BEFORE.search(text[: match.start()])]
+        matches = timelike or matches[:1]
+    parsed = [(match, _parse_clock_detail(match.group(0))) for match in matches]
+    if len(parsed) == 1:
+        match, (hour, minute, assumed) = parsed[0]
+        return hour, minute, assumed, match.group(0).strip(), False
+    targets = [item for item in parsed if _TARGET_BEFORE.search(text[: item[0].start()]) or _TARGET_AFTER.search(text[item[0].end() :])]
+    if len(targets) != 1:
+        rest = [item for item in parsed if not _OLD_BEFORE.search(text[: item[0].start()]) and item[1][:2] != current]
+        targets = rest if len(rest) == 1 else []
+    if not targets:
+        match, (hour, minute, _) = next((item for item in reversed(parsed) if item[1][:2] != current), parsed[-1])
+        raise AmbiguousTime(_clock_words(hour, minute))
+    match, (hour, minute, assumed) = targets[0]
+    said = match.group(0).strip()
+    if not re.search(r"[ap]\.?m", said, re.I):
+        others = [other.group(0) for other, _ in parsed if other is not match]
+        if hour < 12 and any(re.search(r"p\.?m", other, re.I) for other in others):
+            hour, assumed = hour + 12, True
+        elif assumed and any(re.search(r"a\.?m", other, re.I) for other in others):
+            hour, assumed = hour - 12, False
+    return hour, minute, assumed, said, True
+
+
+def _clock_words(hour: int, minute: int) -> str:
+    return f"{(hour % 12) or 12}:{minute:02d} {'PM' if hour >= 12 else 'AM'}"
+
+
 def wants_now(body: str) -> bool:
     return _NOW.search(body) is not None
 
@@ -189,12 +242,16 @@ def _soon(moment: datetime, tz_name: str | None, window: CallWindow) -> datetime
     return next_window_open(moment, tz_name, window)
 
 
-def interpret_reply(body: str, tz_name: str | None, window: CallWindow, moment: datetime | None = None) -> Slot:
-    """Read a reference's reply into a call time. Raises ValueError when the reply has no time in it."""
+def interpret_reply(
+    body: str, tz_name: str | None, window: CallWindow, moment: datetime | None = None, current: datetime | None = None
+) -> Slot:
+    """Read a reference's reply into a call time. Raises ValueError when the reply has no time in it, and
+    AmbiguousTime when it has several and nothing says which one is wanted. `current` is the existing booking."""
     moment = as_utc(moment or now())
     tz = zone(tz_name)
     local_now = moment.astimezone(tz)
     text = body.strip()
+    booked = as_utc(current).astimezone(tz) if current else None
 
     if relative := _RELATIVE.search(text):
         amount_text = relative.group(1).lower()
@@ -226,7 +283,8 @@ def interpret_reply(body: str, tz_name: str | None, window: CallWindow, moment: 
         remainder = text[: date_match.start()] + " " + text[date_match.end() :]
         day_named = target_day is not None
 
-    clock = _parse_clock_detail(remainder)
+    picked = _pick_clock(remainder, (booked.hour, booked.minute) if booked else None)
+    clock = picked[:3] if picked else None
     phrase = None
     if clock is None:
         for pattern, hour_minute in _parts_of_day(window):
@@ -258,7 +316,9 @@ def interpret_reply(body: str, tz_name: str | None, window: CallWindow, moment: 
     hour, minute, assumed = clock or (10, 0, False)
     if clock is None:
         phrase = "no time given"
-    day = target_day or local_now.date()
+    # "change my 10am to 11:30" moves the booked call, so it stays on the booked day.
+    moving = picked is not None and picked[4] and booked is not None and booked.date() >= local_now.date()
+    day = target_day or (booked.date() if moving else local_now.date())
     when = datetime(day.year, day.month, day.day, hour, minute, tzinfo=tz)
     note = None
     if phrase == "no time given":
@@ -267,7 +327,7 @@ def interpret_reply(body: str, tz_name: str | None, window: CallWindow, moment: 
         quoted = text if re.match(r"any|whenever", phrase, re.I) else phrase
         note = f'We read "{quoted}" as {_short(when, tz)}.'
     elif assumed:
-        said = re.search(r"\d{1,2}(?::\d{2})?", remainder).group(0)
+        said = re.search(r"\d{1,2}(?::\d{2})?", picked[3]).group(0)
         note = f'We read "{said}" as {when.strftime("%-I:%M %p")}.'
     if when.astimezone(timezone.utc) <= moment:
         if day_named:

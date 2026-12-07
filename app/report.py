@@ -209,7 +209,9 @@ def _local_narrative(candidate: Candidate, report: dict) -> str:
     findings = (report.get("findings") or [])[:MAX_CITED_FINDINGS]
     bits.extend(_cited(finding) for finding in findings)
     if not findings:
-        bits.append("No finding was backed by a transcript quote.")
+        # A concern without a quote is not stated; a clean call is not an evidence failure.
+        concerned = signal == "concerning" or any("concerning signal" in reason for reason in reasons)
+        bits.append("No concern was backed by a transcript quote." if concerned else "No concerns were raised.")
     return " ".join(bits)
 
 

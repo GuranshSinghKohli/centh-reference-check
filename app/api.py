@@ -245,6 +245,16 @@ class Finding(BaseModel):
     verify: list[str]
 
 
+class PositiveEvidence(BaseModel):
+    """A verified quote behind a good result: an example the reference told, or their yes to rehire."""
+
+    ref_id: str
+    ref_name: str
+    kind: Literal["example", "rehire"]
+    quote: str
+    t_seconds: float
+
+
 class Redaction(BaseModel):
     ref_id: Optional[str]
     category: str
@@ -310,6 +320,7 @@ class CheckDetail(BaseModel):
     events: list[EventRow]
     references: list[ReferenceDetail]
     findings: list[Finding]
+    positive_evidence: list[PositiveEvidence]
     redactions: list[Redaction]
     unconfirmed_names: list[UnconfirmedName]
     messages: list[MessageRow]
@@ -587,6 +598,7 @@ def check_detail(check_id: str) -> CheckDetail:
         references: list[ReferenceDetail] = []
         assessed: dict[str, ReferenceAssessment] = {}
         unconfirmed: list[UnconfirmedName] = []
+        positive: list[PositiveEvidence] = []
         for ref in refs:
             attempts = list(session.exec(select(CallAttempt).where(CallAttempt.ref_id == ref.ref_id)).all())
             tz_name = effective_zone(candidate, ref)
@@ -604,6 +616,9 @@ def check_detail(check_id: str) -> CheckDetail:
             last = _latest(attempts)
             for name in ((last.structured_answers or {}).get("unconfirmed_names") or []) if last else []:
                 unconfirmed.append(UnconfirmedName(ref_id=ref.ref_id, field="mentioned_name", value=name))
+            scored = _latest([attempt for attempt in attempts if attempt.status == "completed"]) if ref.status == "completed" else None
+            for item in ((scored.structured_answers or {}).get("evidence") or []) if scored else []:
+                positive.append(PositiveEvidence(ref_id=ref.ref_id, ref_name=ref.name, kind=item["kind"], quote=item["quote"], t_seconds=float(item["t_seconds"])))
             references.append(
                 ReferenceDetail(
                     ref_id=ref.ref_id,
@@ -693,6 +708,7 @@ def check_detail(check_id: str) -> CheckDetail:
             events=[EventRow(id=event.id or 0, type=event.type, payload=event.payload or {}, created_at=as_utc(event.created_at)) for event in events],
             references=references,
             findings=findings,
+            positive_evidence=positive,
             redactions=redactions,
             unconfirmed_names=unconfirmed,
             messages=[

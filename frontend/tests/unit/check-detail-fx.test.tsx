@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -21,6 +21,8 @@ const TRANSCRIPT = [
   { t_seconds: 2, speaker: "agent", text: "How long did you work together?" },
   { t_seconds: 8, speaker: "reference", text: "We worked together from January 2016 until June 2018." },
   { t_seconds: 15, speaker: "agent", text: "Thanks." },
+  { t_seconds: 55, speaker: "agent", text: "Would you rehire her?" },
+  { t_seconds: 60, speaker: "reference", text: "Absolutely, I would rehire her tomorrow." },
 ];
 
 beforeEach(() => sessionStorage.clear());
@@ -61,10 +63,25 @@ describe("check detail motion and scoring visuals", () => {
     const evidence = (await screen.findByRole("heading", { name: "Evidence" })).closest("section")!;
     expect(screen.queryByText("How long did you work together?")).not.toBeInTheDocument();
 
-    await user.click(within(evidence).getByRole("button", { name: "Show in transcript" }));
+    const finding = within(evidence).getByText("Recalled dates do not overlap the dates the candidate claimed.").closest("li")!;
+    await user.click(within(finding).getByRole("button", { name: "Show in transcript" }));
     const line = (await screen.findByText("How long did you work together?")).closest("li")!.nextElementSibling!;
     expect(line).toHaveTextContent("(quoted in evidence)");
     expect(line).toHaveClass("bg-teal-soft/60");
+  });
+
+  it("shows positive evidence on a clean report and links it to the transcript", async () => {
+    const user = userEvent.setup();
+    setup(checkDetail({ references: [reference({ transcript: TRANSCRIPT })] }));
+    const evidence = (await screen.findByRole("heading", { name: "Evidence" })).closest("section")!;
+    const list = within(evidence).getByText("Strongest positive evidence").parentElement!;
+    const item = within(list).getByText("Would rehire").closest("li")!;
+    expect(item).toHaveTextContent("Absolutely, I would rehire her tomorrow.");
+    expect(item).toHaveTextContent("Dana Cole");
+
+    await user.click(within(item).getByRole("button", { name: "Show in transcript" }));
+    const line = (await screen.findByText("Would you rehire her?")).closest("li")!.nextElementSibling!;
+    await waitFor(() => expect(line).toHaveClass("fx-flash"));
   });
 
   it("colours a low source rose, matching the hero network", () => {

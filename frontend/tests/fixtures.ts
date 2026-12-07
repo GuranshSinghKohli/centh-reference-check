@@ -178,6 +178,7 @@ export function checkDetail(overrides: { check?: Partial<CheckSummary>; referenc
         verify: ["the reference's recall disagrees with the candidate's claim"],
       },
     ],
+    positive_evidence: [{ ref_id: "ref-dana", ref_name: "Dana Cole", kind: "rehire", quote: "Absolutely, I would rehire her tomorrow.", t_seconds: 60 }],
     redactions: [{ ref_id: "ref-chris", category: "medical", t_seconds: 102 }],
     unconfirmed_names: overrides.unconfirmed_names ?? [{ ref_id: "ref-chris", field: "reference_name", value: "Chris Hall", spelled: "C-H-R-I-S H-A-L-L", status: "unconfirmed" }],
     messages: [

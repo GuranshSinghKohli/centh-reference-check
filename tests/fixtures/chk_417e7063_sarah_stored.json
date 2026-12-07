@@ -1,0 +1,117 @@
+[
+ {
+  "t_seconds": 1.877,
+  "speaker": "agent",
+  "text": "Hi. May I speak with Sarah Brown? I'm an AI assistant from calling on behalf of Sunrise Staffing about a reference for Jamie Singh."
+ },
+ {
+  "t_seconds": 14.957,
+  "speaker": "agent",
+  "text": "You still there?"
+ },
+ {
+  "t_seconds": 16.58,
+  "speaker": "reference",
+  "text": "Yeah. This is Sarah. This is Sarah."
+ },
+ {
+  "t_seconds": 22.137,
+  "speaker": "agent",
+  "text": "Thank you."
+ },
+ {
+  "t_seconds": 27.537,
+  "speaker": "agent",
+  "text": "Thank you. This call is recorded. Is now a good time?"
+ },
+ {
+  "t_seconds": 31.92,
+  "speaker": "reference",
+  "text": "Yep. Sure. It's a perfect time."
+ },
+ {
+  "t_seconds": 36.287,
+  "speaker": "agent",
+  "text": "Could you please tell me your full name?"
+ },
+ {
+  "t_seconds": 40.239998046875,
+  "speaker": "reference",
+  "text": "It's Tata and Brown. S a r a h. B r o w n."
+ },
+ {
+  "t_seconds": 48.167,
+  "speaker": "agent",
+  "text": "Thank you. What is the name of the organization where you work together?"
+ },
+ {
+  "t_seconds": 53.96,
+  "speaker": "reference",
+  "text": "It's Lakeside Hospital."
+ },
+ {
+  "t_seconds": 60.047,
+  "speaker": "agent",
+  "text": "Thank you. When did you work together? Please provide a month and year for the start and end."
+ },
+ {
+  "t_seconds": 67.21,
+  "speaker": "reference",
+  "text": "March 20 23 to October 20 20"
+ },
+ {
+  "t_seconds": 75.10699609375,
+  "speaker": "agent",
+  "text": "Thank you. What was their role while you worked together?"
+ },
+ {
+  "t_seconds": 79.47,
+  "speaker": "reference",
+  "text": "I was Jamie's direct supervisor. I'm the the hub manager."
+ },
+ {
+  "t_seconds": 88.597,
+  "speaker": "agent",
+  "text": "Thank you. Just to confirm, were you Jamie Singh's supervisor? A yes or no is fine."
+ },
+ {
+  "t_seconds": 93.53,
+  "speaker": "reference",
+  "text": "Yes."
+ },
+ {
+  "t_seconds": 96.607,
+  "speaker": "agent",
+  "text": "Thank you. How reliable were they with attendance, callouts, and showing up ready for a shift? Could you please share about 1 specific shift or week?"
+ },
+ {
+  "t_seconds": 106.15999609375,
+  "speaker": "reference",
+  "text": "Covered weekend shift. Twice when we were shot."
+ },
+ {
+  "t_seconds": 113.497,
+  "speaker": "agent",
+  "text": "Thank you. Would you work with Jamie Singh again or rehire them into the same kind of role?"
+ },
+ {
+  "t_seconds": 119.24,
+  "speaker": "reference",
+  "text": "Absolutely."
+ },
+ {
+  "t_seconds": 124.547,
+  "speaker": "agent",
+  "text": "Thank you. What should a hiring manager know about working with Jamie Singh day to day? Could you please share a concrete situation with other staff or a supervisor?"
+ },
+ {
+  "t_seconds": 136.12,
+  "speaker": "reference",
+  "text": "Sure. Jim learned to write clear notes and now prints new has a documentation. Before the warranty, we noticed a hip injury. Patient was dizzy. So she stopped the session, checked the blood pressure alert with the nurse."
+ },
+ {
+  "t_seconds": 155.867,
+  "speaker": "agent",
+  "text": "Thank you very much. Goodbye."
+ }
+]
