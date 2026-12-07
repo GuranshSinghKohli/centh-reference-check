@@ -1,15 +1,18 @@
 """Live check CHK-417E7063 (Sunrise, Jamie Singh; references Sarah Brown and Mark Lee).
 
-The fixtures are the reference transcripts as stored on the live call attempts.
+The fixtures are the reference transcripts as stored on the live call attempts. The check's first rows were
+stamped by a host clock running 1h 35m slow, which is why the stepper showed 1h 46m in Scheduled.
 """
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import httpx
 import pytest
 
 from app.api import _stages
+from app.doctor import FAIL, OK, clock_problem, config_report, live_report
 from app.llm import InterviewExtract, QuoteRef
 from app.metrics import stage_spans
 from app.models import Event
@@ -95,11 +98,17 @@ def _event(id_: int, at: str, to: str) -> Event:
     return Event(id=id_, check_id="CHK-417E7063", type="state_changed", created_at=datetime.fromisoformat(at), payload={"to": to})
 
 
-# The state changes exactly as stored (UTC). Sarah was booked for 8:46 PM ET and Mark for 9:00 PM ET.
+# The rows written before 01:47 UTC were stamped by a host clock running 1h 35m 03s slow: the first SMS is stored
+# at 00:08:08.85 but Twilio created it at 01:43:12, and every early SMS and reply is off by the same amount. From
+# Sarah's call on, the rows agree with Twilio and with the time inside Vapi's call ids. These are the real times.
+HOST_CLOCK_BEHIND = timedelta(seconds=5703)
+STORED_BEFORE_THE_CLOCK_WAS_FIXED = [
+    (48, "2026-12-07 00:08:08.193930", "awaiting_references"),
+    (54, "2026-12-07 00:10:07.373810", "contacting_references"),
+    (62, "2026-12-07 00:10:41.774163", "scheduled"),
+]
 TIMELINE = [
-    _event(48, "2026-12-07 00:08:08.193930", "awaiting_references"),
-    _event(54, "2026-12-07 00:10:07.373810", "contacting_references"),
-    _event(62, "2026-12-07 00:10:41.774163", "scheduled"),
+    *(_event(id_, str(datetime.fromisoformat(at) + HOST_CLOCK_BEHIND), to) for id_, at, to in STORED_BEFORE_THE_CLOCK_WAS_FIXED),
     _event(63, "2026-12-07 01:47:46.087029", "interviewing"),
     _event(66, "2026-12-07 01:50:40.819713", "scheduled"),
     _event(71, "2026-12-07 02:00:01.084847", "interviewing"),
@@ -108,12 +117,46 @@ TIMELINE = [
 ]
 
 
-def test_scheduled_is_the_wait_for_both_booked_calls():
-    """The stepper's 1h 46m for Scheduled is right: the check waited from 00:10 to Sarah's 01:47 call, then from
-    the end of her call to Mark's 02:00 call. The whole check ran 00:08 to 02:03."""
+def test_the_real_timeline_is_a_twenty_minute_check():
+    """Started 8:43 PM ET; Sarah booked 8:46 and Mark 9:00. Scheduled is the two short waits for those calls."""
+    assert TIMELINE[0].created_at.strftime("%H:%M") == "01:43"
     stages = {stage.state: stage.seconds for stage in _stages("completed", stage_spans(TIMELINE, datetime(2026, 12, 7, 3)))}
-    assert stages["scheduled"] == 5824 + 560
+    assert stages["scheduled"] == 121 + 560
     assert stages["interviewing"] == 174 + 182
     assert stages["awaiting_references"] + stages["contacting_references"] == 153
     assert stages["completed"] == 0, "a finished check does not keep adding time to Completed"
-    assert abs(sum(stages.values()) - (TIMELINE[-1].created_at - TIMELINE[0].created_at).total_seconds()) < 8
+    total = sum(stages.values())
+    assert 19 * 60 < total < 21 * 60
+    assert abs(total - (TIMELINE[-1].created_at - TIMELINE[0].created_at).total_seconds()) < 8
+
+
+def _twilio_account(date_header: str | None):
+    def get(url, **kwargs):
+        headers = {"date": date_header} if date_header else {}
+        return httpx.Response(200, json={"status": "active", "type": "Full"}, headers=headers, request=httpx.Request("GET", url))
+
+    return get
+
+
+LIVE = {"MESSAGING_MODE": "live", "TWILIO_ACCOUNT_SID": "AC" + "a" * 32, "TWILIO_AUTH_TOKEN": "b" * 32}
+
+
+def test_a_live_run_on_a_slow_host_clock_is_refused():
+    from email.utils import format_datetime
+
+    real = datetime.now(timezone.utc)
+    ahead_of_us = _twilio_account(format_datetime(real + HOST_CLOCK_BEHIND, usegmt=True))
+    assert clock_problem(LIVE, ahead_of_us) == "this machine's clock is 1h 35m behind Twilio's"
+    line = next(line for line in live_report(LIVE, ahead_of_us) if line.item == "clock")
+    assert line.status == FAIL and "1h 35m behind" in line.detail
+
+    in_step = _twilio_account(format_datetime(real, usegmt=True))
+    assert clock_problem(LIVE, in_step) is None
+    assert next(line for line in live_report(LIVE, in_step) if line.item == "clock").status == OK
+    assert clock_problem(LIVE, _twilio_account(None)) is None
+
+
+def test_the_fake_test_clock_is_refused_in_live_mode():
+    assert "REFCHECK_NOW" in clock_problem({**LIVE, "REFCHECK_NOW": "2026-12-09T15:00:00+00:00"}, _twilio_account(None))
+    line = next(line for line in config_report({**LIVE, "REFCHECK_NOW": "2026-12-09T15:00:00+00:00"}) if line.item == "REFCHECK_NOW")
+    assert line.status == FAIL

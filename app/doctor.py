@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 
 import httpx
@@ -22,6 +24,8 @@ TWILIO_SID = re.compile(r"^AC[0-9a-f]{32}$")
 TWILIO_TOKEN = re.compile(r"^[0-9a-f]{32}$")
 # 555-0100 through 555-0199 is reserved for fiction; nothing real answers there.
 FICTIONAL_PHONE = re.compile(r"^\+1\d{3}5550[01]\d{2}$")
+# Every stored time, stage duration and call slot comes from this machine's clock.
+MAX_CLOCK_SKEW_SECONDS = 120
 
 
 @dataclass
@@ -65,6 +69,8 @@ def config_report(env: Mapping[str, str]) -> list[Line]:
         lines.append(Line("General", FAIL if live else INFO, "TEST_PHONE", f"{test_phone} is a placeholder; set your own verified phone for live mode"))
     else:
         lines.append(Line("General", OK, "TEST_PHONE", test_phone))
+    if live and (env.get("REFCHECK_NOW") or "").strip():
+        lines.append(Line("General", FAIL, "REFCHECK_NOW", "set; live rows would be stamped with the fake test clock. Unset it."))
 
     _secret(lines, "OpenAI", env, "OPENAI_API_KEY", re.compile(r"^sk-\S{16,}$"), "a key starting with sk-", required=False)
     if not (env.get("OPENAI_API_KEY") or "").strip():
@@ -112,6 +118,45 @@ def _call(get: Get, url: str, **kwargs) -> tuple[httpx.Response | None, str]:
     return response, ""
 
 
+def clock_skew(response: httpx.Response) -> float | None:
+    """Seconds this machine's clock is ahead (+) or behind (-) the server that sent `response`."""
+    try:
+        server = parsedate_to_datetime(response.headers.get("date") or "")
+    except (TypeError, ValueError):
+        return None
+    return (datetime.now(timezone.utc) - server).total_seconds()
+
+
+def _clock_line(skew: float | None) -> Line:
+    if skew is None:
+        return Line("Twilio", INFO, "clock", "skipped, no server time in the response")
+    if abs(skew) > MAX_CLOCK_SKEW_SECONDS:
+        return Line("Twilio", FAIL, "clock", f"this machine is {_skew_words(skew)} Twilio's; every stored time would be off. Sync the system clock.")
+    return Line("Twilio", OK, "clock", f"within {max(1, round(abs(skew)))}s of Twilio")
+
+
+def _skew_words(skew: float) -> str:
+    minutes, seconds = divmod(round(abs(skew)), 60)
+    hours, minutes = divmod(minutes, 60)
+    size = f"{hours}h {minutes:02d}m" if hours else f"{minutes}m {seconds:02d}s"
+    return f"{size} {'ahead of' if skew > 0 else 'behind'}"
+
+
+def clock_problem(env: Mapping[str, str], get: Get = httpx.get) -> str | None:
+    """Why this machine's clock should not be trusted for a live run, or None. Asks Twilio for the time."""
+    if (env.get("REFCHECK_NOW") or "").strip():
+        return "REFCHECK_NOW is set, so every row would carry the fake test clock"
+    sid = (env.get("TWILIO_ACCOUNT_SID") or "").strip()
+    token = (env.get("TWILIO_AUTH_TOKEN") or "").strip()
+    if not (sid and token):
+        return None
+    response, error = _call(get, f"https://api.twilio.com/2010-04-01/Accounts/{sid}.json", auth=(sid, token))
+    skew = None if error else clock_skew(response)
+    if skew is not None and abs(skew) > MAX_CLOCK_SKEW_SECONDS:
+        return f"this machine's clock is {_skew_words(skew)} Twilio's"
+    return None
+
+
 def live_report(env: Mapping[str, str], get: Get = httpx.get) -> list[Line]:
     lines: list[Line] = []
 
@@ -135,6 +180,7 @@ def live_report(env: Mapping[str, str], get: Get = httpx.get) -> list[Line]:
             account = response.json()
             kind = account.get("type", "unknown")
             lines.append(Line("Twilio", OK, "GET account", f"status {account.get('status')}, type {kind}"))
+            lines.append(_clock_line(clock_skew(response)))
             if from_number:
                 response, error = _call(get, f"{api}/IncomingPhoneNumbers.json", params={"PhoneNumber": from_number}, auth=(sid, token))
                 numbers = [] if error else response.json().get("incoming_phone_numbers", [])

@@ -20,6 +20,7 @@ from sqlmodel import select  # noqa: E402
 
 from app.channels.sms import messaging_mode, test_phone  # noqa: E402
 from app.db import get_session, init_db  # noqa: E402
+from app.doctor import clock_problem  # noqa: E402
 from app.client_config import load_client  # noqa: E402
 from app.models import Candidate, Check, Message  # noqa: E402
 from app.workflow import import_workbook  # noqa: E402
@@ -38,6 +39,9 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 2
     client_id, candidate_id = argv
+    if messaging_mode() == "live" and (problem := clock_problem(os.environ)):
+        print(f"No check started: {problem}. Every stored time would be wrong; fix the clock and run again.")
+        return 1
     init_db()
     with get_session() as session:
         summary = import_workbook(session, client_id, only={candidate_id})
